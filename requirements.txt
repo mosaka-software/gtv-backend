@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+pytest
+pytest-cov
+ruff
+requests
+stripe
+supabase
+PyJWT[crypto]

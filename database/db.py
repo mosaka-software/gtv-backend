@@ -1,0 +1,459 @@
+"""Supabase database layer.
+
+Repository classes provide CRUD and domain-specific query methods for each table.
+SupabaseDatabase wires them together with a single Supabase client.
+
+Table schemas are documented in database/migrations/001_initial_schema.sql.
+"""
+
+import json
+import logging
+import os
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from supabase import create_client
+
+from utils.release import RELEASE_MAP
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _row(data: dict) -> SimpleNamespace:
+    """Convert a dict to a SimpleNamespace so attributes are accessible via dot notation."""
+    return SimpleNamespace(**data)
+
+
+def _rows(data: list[dict]) -> list:
+    return [_row(d) for d in data]
+
+
+# ---------------------------------------------------------------------------
+# Base
+# ---------------------------------------------------------------------------
+
+
+class BaseRepository:
+    """Base repository with common CRUD operations."""
+
+    def __init__(self, client, table_name: str):
+        self.client = client
+        self.table_name = table_name
+
+    @property
+    def _table(self):
+        return self.client.table(self.table_name)
+
+    def create(self, **fields):
+        result = self._table.insert(fields).execute()
+        return _row(result.data[0])
+
+    def get(self, id):
+        result = self._table.select("*").eq("id", id).execute()
+        if not result.data:
+            raise IndexError(f"No {self.table_name} with id={id}")
+        return _row(result.data[0])
+
+    def list_all(self):
+        result = self._table.select("*").execute()
+        return _rows(result.data)
+
+    def update(self, id, **fields):
+        result = self._table.update(fields).eq("id", id).execute()
+        if result.data:
+            return _row(result.data[0])
+        return None
+
+    def delete(self, id):
+        self._table.delete().eq("id", id).execute()
+
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+
+
+class ProfilesRepository:
+    """Repository for the profiles table. Primary key is user_id (from Supabase Auth)."""
+
+    def __init__(self, client):
+        self.client = client
+        self.table_name = "profiles"
+
+    @property
+    def _table(self):
+        return self.client.table(self.table_name)
+
+    def create(self, user_id):
+        result = self._table.insert({"user_id": user_id}).execute()
+        return _row(result.data[0])
+
+    def get(self, user_id):
+        result = self._table.select("*").eq("user_id", user_id).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def get_by_username(self, username):
+        result = self._table.select("*").eq("username", username).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def update(self, user_id, **fields):
+        result = self._table.update(fields).eq("user_id", user_id).execute()
+        if result.data:
+            return _row(result.data[0])
+        return None
+
+    def list_all(self):
+        result = self._table.select("*").execute()
+        return _rows(result.data)
+
+    def delete(self, user_id):
+        self._table.delete().eq("user_id", user_id).execute()
+
+
+# ---------------------------------------------------------------------------
+# Series
+# ---------------------------------------------------------------------------
+
+
+class SeriesRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "series")
+
+    def list_by_owner(self, owner_id):
+        result = self._table.select("*").eq("owner_id", owner_id).execute()
+        return _rows(result.data)
+
+
+# ---------------------------------------------------------------------------
+# Episodes
+# ---------------------------------------------------------------------------
+
+
+class EpisodeRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "episodes")
+
+    def _get_release_kwargs(self, episode) -> dict:
+        return json.loads(episode.release_kwargs) if episode.release_kwargs else {}
+
+    def _check_release_condition(self, release_type: str, release_kwargs: dict, **context) -> bool:
+        if release_type not in RELEASE_MAP:
+            raise ValueError(f"Unknown release type: {release_type}")
+        release = RELEASE_MAP[release_type](**release_kwargs)
+        return release.release_condition_met(**context)
+
+    def _mark_released(self, episode) -> None:
+        ts = int(datetime.now(timezone.utc).timestamp())
+        self._table.update({"released": True, "released_ts": ts}).eq(
+            "id", episode.id
+        ).execute()
+        episode.released = True
+        episode.released_ts = ts
+
+    def _sort_by_season_and_rank(self, episodes, seasons_order):
+        """Sort episodes by season order then rank within each season."""
+        season_index = {name: i for i, name in enumerate(seasons_order)}
+        default_index = len(seasons_order)
+        episodes.sort(key=lambda ep: (season_index.get(ep.season, default_index), ep.rank or 0))
+
+    def _check_releases(self, episodes, fundraise_baseline, series_total):
+        """Single-pass release check and active fundraise identification.
+
+        Non-fundraise episodes release independently based on their own conditions.
+        Fundraise episodes release in chain order — each must release before the
+        next can be evaluated. The first unreleased fundraise that doesn't meet
+        its threshold becomes the active fundraise and gets computed fields attached.
+
+        Returns fundraise_baseline (caller persists if changed).
+        """
+        fundraise_blocked = False
+        cumulative = fundraise_baseline
+
+        for ep in episodes:
+            if ep.hidden:
+                continue
+
+            release_type = ep.release_type or "immediate"
+            kwargs = self._get_release_kwargs(ep)
+
+            if release_type == "fundraise":
+                amount = kwargs.get("fundraise_amount", 0)
+
+                if ep.released:
+                    if cumulative is not None:
+                        cumulative += amount
+                    continue
+
+                # Capture baseline on the first unreleased fundraise
+                if cumulative is None:
+                    cumulative = series_total
+                    fundraise_baseline = series_total
+
+                if fundraise_blocked:
+                    continue
+
+                threshold = cumulative + amount
+                context = {"series_total": series_total, "threshold": threshold}
+                if self._check_release_condition(release_type, kwargs, **context):
+                    self._mark_released(ep)
+                    cumulative = threshold
+                else:
+                    fundraise_blocked = True
+                    ep.fundraise_start = cumulative
+                    ep.fundraise_end = threshold
+                    if amount > 0:
+                        progress = (series_total - cumulative) / amount
+                        ep.fundraise_progress = max(0.0, min(1.0, progress))
+                    else:
+                        ep.fundraise_progress = 1.0
+            else:
+                if not ep.released:
+                    if self._check_release_condition(release_type, kwargs):
+                        self._mark_released(ep)
+
+        # Clear baseline if no unreleased fundraise episodes remain
+        has_unreleased_fundraise = any(
+            ep.release_type == "fundraise" and not ep.released
+            for ep in episodes
+        )
+        if not has_unreleased_fundraise:
+            fundraise_baseline = None
+
+        return fundraise_baseline
+
+    def create_with_release(self, release_type: str, release_kwargs: dict, **fields):
+        released = self._check_release_condition(release_type, release_kwargs)
+        released_ts = None
+        if released:
+            released_ts = int(datetime.now(timezone.utc).timestamp())
+        fields.update(
+            {
+                "release_type": release_type,
+                "release_kwargs": json.dumps(release_kwargs),
+                "released": released,
+                "released_ts": released_ts,
+            }
+        )
+        result = self._table.insert(fields).execute()
+        return _row(result.data[0])
+
+    def list_by_series(
+        self,
+        series_id,
+        seasons_order=None,
+        fundraise_baseline=None,
+        series_total=0,
+        check_release=True,
+        include_hidden=False,
+    ):
+        """Fetch episodes for a series with release checks and fundraise data.
+
+        Returns (episodes, fundraise_baseline).
+        The active fundraise episode will have fundraise_start, fundraise_end,
+        and fundraise_progress set directly on it.
+        The caller persists baseline if it changed.
+        """
+        result = (
+            self._table.select("*")
+            .eq("series_id", series_id)
+            .order("rank")
+            .execute()
+        )
+        episodes = _rows(result.data)
+
+        if seasons_order:
+            self._sort_by_season_and_rank(episodes, seasons_order)
+
+        if check_release:
+            fundraise_baseline = self._check_releases(
+                episodes, fundraise_baseline, series_total
+            )
+
+        if not include_hidden:
+            episodes = [ep for ep in episodes if not ep.hidden]
+
+        return episodes, fundraise_baseline
+
+
+# ---------------------------------------------------------------------------
+# Bunny Videos
+# ---------------------------------------------------------------------------
+
+
+class BunnyVideoRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "bunny_videos")
+
+    def get_by_episode(self, episode_id):
+        result = self._table.select("*").eq("episode_id", episode_id).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def get_by_bunny_id(self, bunny_id):
+        result = self._table.select("*").eq("bunny_id", bunny_id).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def update_by_bunny_id(self, bunny_id, **fields):
+        video = self.get_by_bunny_id(bunny_id)
+        if video:
+            self._table.update(fields).eq("id", video.id).execute()
+
+    def clear_episode(self, episode_id):
+        video = self.get_by_episode(episode_id)
+        if video:
+            self._table.update({"episode_id": None}).eq("id", video.id).execute()
+
+
+# ---------------------------------------------------------------------------
+# Transactions
+# ---------------------------------------------------------------------------
+
+
+class TransactionsRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "transactions")
+
+    def get_by_stripe_id(self, stripe_transaction_id: str):
+        result = (
+            self._table.select("*")
+            .eq("stripe_transaction_id", stripe_transaction_id)
+            .execute()
+        )
+        return _row(result.data[0]) if result.data else None
+
+    def get_series_total(self, series_id) -> int:
+        """Sum of gross transaction amounts (price field) for a series via SQL."""
+        result = self.client.rpc("get_series_total", {"p_series_id": series_id}).execute()
+        return result.data or 0
+
+    def list_by_customer(self, customer_id):
+        result = (
+            self._table.select("*")
+            .eq("customer_id", customer_id)
+            .order("created_ts", desc=True)
+            .execute()
+        )
+        return _rows(result.data)
+
+    def list_by_creator(self, creator_id):
+        result = (
+            self._table.select("*")
+            .eq("creator_id", creator_id)
+            .order("created_ts", desc=True)
+            .execute()
+        )
+        return _rows(result.data)
+
+
+# ---------------------------------------------------------------------------
+# User Access
+# ---------------------------------------------------------------------------
+
+
+class UserAccessRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "user_access")
+
+    def has_access(self, user_id, content_id, content_type) -> bool:
+        result = (
+            self._table.select("id")
+            .eq("user_id", user_id)
+            .eq("content_id", content_id)
+            .eq("content_type", content_type)
+            .execute()
+        )
+        return len(result.data) > 0
+
+    def grant_access(self, user_id, series_id, content_id, content_type):
+        if not self.has_access(user_id, content_id, content_type):
+            return self.create(
+                user_id=user_id,
+                series_id=series_id,
+                content_id=content_id,
+                content_type=content_type,
+            )
+        return None
+
+    def list_by_user(self, user_id):
+        result = self._table.select("*").eq("user_id", user_id).execute()
+        return _rows(result.data)
+
+    def user_access_by_series(self, user_id, series_id):
+        result = (
+            self._table.select("*")
+            .eq("user_id", user_id)
+            .eq("series_id", series_id)
+            .execute()
+        )
+        return _rows(result.data)
+
+    def get_accessible_content_ids(self, user_id, series_id, content_type=None):
+        query = self._table.select("content_id").eq("user_id", user_id).eq("series_id", series_id)
+        if content_type:
+            query = query.eq("content_type", content_type)
+        result = query.execute()
+        return [r["content_id"] for r in result.data]
+
+
+# ---------------------------------------------------------------------------
+# User Stripe Accounts
+# ---------------------------------------------------------------------------
+
+
+class UserStripeAccountRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "user_stripe_accounts")
+
+    def get_by_user(self, user_id):
+        result = self._table.select("*").eq("user_id", user_id).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def get_by_stripe_id(self, stripe_account_id: str):
+        result = (
+            self._table.select("*")
+            .eq("stripe_account_id", stripe_account_id)
+            .execute()
+        )
+        return _row(result.data[0]) if result.data else None
+
+    def update_status(self, stripe_account_id: str, onboarding_complete: bool, charges_enabled: bool):
+        record = self.get_by_stripe_id(stripe_account_id)
+        if record:
+            self._table.update(
+                {"onboarding_complete": onboarding_complete, "charges_enabled": charges_enabled}
+            ).eq("id", record.id).execute()
+            return True
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Database (aggregates all repositories)
+# ---------------------------------------------------------------------------
+
+
+class SupabaseDatabase:
+    """Main database class. Instantiates Supabase client and all repositories."""
+
+    def __init__(self):
+        supabase_project_id = os.environ.get("SUPABASE_PROJECT_ID", "")
+        supabase_service_role_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+
+        if not supabase_project_id or not supabase_service_role_key:
+            raise RuntimeError(
+                "SUPABASE_PROJECT_ID and SUPABASE_SERVICE_ROLE_KEY must be set"
+            )
+
+        supabase_url = f"https://{supabase_project_id}.supabase.co"
+        self.client = create_client(supabase_url, supabase_service_role_key)
+
+        self.profiles = ProfilesRepository(self.client)
+        self.series = SeriesRepository(self.client)
+        self.episodes = EpisodeRepository(self.client)
+        self.bunny_videos = BunnyVideoRepository(self.client)
+        self.transactions = TransactionsRepository(self.client)
+        self.user_access = UserAccessRepository(self.client)
+        self.user_stripe_accounts = UserStripeAccountRepository(self.client)

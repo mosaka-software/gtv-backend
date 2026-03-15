@@ -1,0 +1,30 @@
+import traceback
+
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse
+
+from app.dependencies import db, bunny
+
+router = APIRouter(tags=["videos"])
+
+
+@router.post("/videos/create-upload")
+def create_video_upload(title: str):
+    """Create a Bunny video, save to DB, and return TUS upload credentials."""
+    try:
+        video = bunny.create_video(title)
+        video_id = video["guid"]
+        db.bunny_videos.create(bunny_id=video_id, episode_id=None)
+        headers = bunny.tus_presign_headers(video_id)
+        return JSONResponse(
+            {
+                "videoId": video_id,
+                "libraryId": headers["LibraryId"],
+                "signature": headers["AuthorizationSignature"],
+                "expirationTime": headers["AuthorizationExpire"],
+            }
+        )
+    except Exception as e:
+        print(f"ERROR in create_video_upload: {e}")
+        print(traceback.format_exc())
+        return JSONResponse({"error": str(e)}, status_code=500)
