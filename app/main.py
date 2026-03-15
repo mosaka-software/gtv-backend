@@ -14,11 +14,12 @@ from routes.stripe import router as stripe_router
 
 app = FastAPI()
 
-# Middleware
+# Middleware — CORSMiddleware must be outermost (added last)
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )

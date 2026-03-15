@@ -2,7 +2,7 @@ import json
 import traceback
 from enum import Enum
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.dependencies import db, bunny
@@ -32,17 +32,17 @@ def _to_dict(obj):
 
 @router.post("/episode")
 def create_episode(
-    series_id: int,
-    title: str,
-    description: str,
-    bunny_id: str,
-    rank: int = 0,
-    price: int = None,
-    currency: str = "usd",
-    release_type: str = "immediate",
-    release_params: str = "{}",
-    season: str = None,
-    hidden: bool = False,
+    series_id: int = Form(),
+    title: str = Form(),
+    description: str = Form(),
+    bunny_id: str = Form(),
+    rank: int = Form(0),
+    price: int = Form(None),
+    currency: str = Form("usd"),
+    release_type: str = Form("immediate"),
+    release_params: str = Form("{}"),
+    season: str = Form(None),
+    hidden: bool = Form(False),
 ):
     """Create a new episode and link it to a BunnyVideo.
 

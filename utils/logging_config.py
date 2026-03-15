@@ -1,6 +1,6 @@
 import logging
 import time
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 # Configure logging
 logging.basicConfig(
@@ -17,15 +17,29 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 
 
-class LoggingMiddleware(BaseHTTPMiddleware):
-    """Middleware to log request method, path, status code, and duration."""
+class LoggingMiddleware:
+    """Pure ASGI middleware to log request method, path, status code, and duration."""
 
-    async def dispatch(self, request, call_next):
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         start = time.time()
-        response = await call_next(request)
+        status_code = 0
+
+        async def send_wrapper(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
         duration = time.time() - start
         logger = get_logger(__name__)
-        logger.info(
-            f"{request.method} {request.url.path} - {response.status_code} - {duration:.3f}s"
-        )
-        return response
+        path = scope.get("path", "")
+        method = scope.get("method", "")
+        logger.info(f"{method} {path} - {status_code} - {duration:.3f}s")

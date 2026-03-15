@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
@@ -13,7 +13,7 @@ def _to_dict(obj):
 
 
 @router.post("/series")
-def create_series(owner_id: str, title: str, description: str = ""):
+def create_series(owner_id: str = Form(), title: str = Form(), description: str = Form("")):
     """Create a new series."""
     series = db.series.create(owner_id=owner_id, title=title, description=description)
     return _to_dict(series)
@@ -40,6 +40,16 @@ async def update_series(request: Request, series_id: int):
 
     updated = db.series.update(series_id, **fields)
     return _to_dict(updated)
+
+
+@router.get("/series/by-id/{series_id}")
+def get_series_by_id(series_id: int):
+    """Get a single series by its numeric ID."""
+    try:
+        series = db.series.get(series_id)
+        return _to_dict(series)
+    except IndexError:
+        return JSONResponse({"error": "Series not found"}, status_code=404)
 
 
 @router.get("/series/{owner_id}")
