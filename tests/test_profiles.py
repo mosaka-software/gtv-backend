@@ -1,6 +1,6 @@
 """Tests for profile endpoints."""
 
-from conftest import TEST_USER_ID
+TEST_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 
 class TestCreateProfile:

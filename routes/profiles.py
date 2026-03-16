@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
-from schemas import ProfileResponse, UpdateProfileBody
+from app.schemas import ProfileResponse, UpdateProfileBody
 from utils.jwt_auth import get_current_user
 
 router = APIRouter(tags=["profiles"])

@@ -3,8 +3,6 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from conftest import TEST_USER_ID
-
 
 EPISODE_FIELDS = dict(
     id=10, series_id=7, title="Ep 1", description="First episode",

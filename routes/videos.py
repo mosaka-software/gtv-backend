@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db, bunny
-from schemas import VideoUploadResponse
+from app.schemas import VideoUploadResponse
 
 router = APIRouter(tags=["videos"])
 

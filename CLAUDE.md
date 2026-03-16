@@ -16,10 +16,11 @@ FastAPI-based backend for the GTV streaming platform.
 gtv_backend_fastapi/
 ├── app/
 │   ├── main.py             # FastAPI app, middleware, router includes
-│   └── dependencies.py     # Shared singletons (db, bunny)
-├── schemas.py              # Pydantic request/response models
+│   ├── dependencies.py     # Shared singletons (db, bunny)
+│   └── schemas.py          # Pydantic request/response models
 ├── database/               # DB layer (see database/llm.md)
 ├── routes/                 # API routes (see routes/llm.md)
+├── tests/                  # Pytest test suite + conftest.py
 ├── utils/                  # Auth, Bunny CDN, release logic, logging
 ```
 
@@ -56,7 +57,7 @@ When adding new features or endpoints, follow test-driven development:
 
 This applies to new routes, schema changes, and business logic. Bug fixes should also start with a failing test that reproduces the bug.
 
-Test fixtures live in `conftest.py` (mock db, mock bunny, auth override, TestClient). See existing tests for patterns.
+Test fixtures live in `tests/conftest.py` (mock db, mock bunny, auth override, TestClient). See existing tests for patterns.
 
 ## Commands
 

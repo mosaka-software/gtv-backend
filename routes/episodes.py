@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse, Response
 
 from app.dependencies import db, bunny
-from schemas import (
+from app.schemas import (
     Currency,
     CreateEpisodeBody,
     UpdateEpisodeBody,

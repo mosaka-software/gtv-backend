@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from schemas import (
+from app.schemas import (
     Currency,
     CreateSeriesBody,
     UpdateSeriesBody,

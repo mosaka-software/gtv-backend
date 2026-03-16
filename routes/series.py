@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
-from schemas import CreateSeriesBody, UpdateSeriesBody, SeriesResponse
+from app.schemas import CreateSeriesBody, UpdateSeriesBody, SeriesResponse
 
 router = APIRouter(tags=["series"])
 

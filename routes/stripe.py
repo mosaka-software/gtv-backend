@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
-from schemas import (
+from app.schemas import (
     CheckoutSessionResponse,
     ConnectOnboardingResponse,
     ConnectRefreshResponse,
