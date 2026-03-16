@@ -3,24 +3,49 @@
 
 SERIES_FIELDS = dict(
     id=7, owner_id="user-1", title="My Show", description="A show", created_ts=1000,
-    seasons=None, fundraise_baseline=None,
+    seasons=None, fundraise_baseline=None, slug="my-show-7",
 )
 
 
 class TestCreateSeries:
     def test_create_series(self, client, mock_db, ns):
+        mock_db.series.get_by_slug.side_effect = IndexError("not found")
         mock_db.series.create.return_value = ns(**SERIES_FIELDS)
         resp = client.post("/series", json={
-            "owner_id": "user-1", "title": "My Show", "description": "A show",
+            "owner_id": "user-1", "title": "My Show", "description": "A show", "slug": "my-show",
         })
         assert resp.status_code == 201
         data = resp.json()
         assert data["id"] == 7
         assert data["title"] == "My Show"
+        assert data["slug"] == "my-show-7"
 
     def test_create_series_missing_title(self, client):
-        resp = client.post("/series", json={"owner_id": "user-1"})
+        resp = client.post("/series", json={"owner_id": "user-1", "slug": "my-show"})
         assert resp.status_code == 422
+
+    def test_create_series_missing_slug(self, client):
+        resp = client.post("/series", json={"owner_id": "user-1", "title": "My Show"})
+        assert resp.status_code == 422
+
+    def test_create_series_invalid_slug(self, client):
+        resp = client.post("/series", json={
+            "owner_id": "user-1", "title": "My Show", "slug": "MY SHOW!",
+        })
+        assert resp.status_code == 400
+
+    def test_create_series_reserved_slug(self, client):
+        resp = client.post("/series", json={
+            "owner_id": "user-1", "title": "My Show", "slug": "profile",
+        })
+        assert resp.status_code == 400
+
+    def test_create_series_duplicate_slug(self, client, mock_db, ns):
+        mock_db.series.get_by_slug.return_value = ns(**SERIES_FIELDS)
+        resp = client.post("/series", json={
+            "owner_id": "user-1", "title": "My Show", "slug": "my-show-7",
+        })
+        assert resp.status_code == 409
 
 
 class TestGetSeries:
@@ -41,6 +66,17 @@ class TestGetSeries:
         resp = client.get("/series/by-id/999")
         assert resp.status_code == 404
 
+    def test_get_series_by_slug(self, client, mock_db, ns):
+        mock_db.series.get_by_slug.return_value = ns(**SERIES_FIELDS)
+        resp = client.get("/series/by-slug/my-show-7")
+        assert resp.status_code == 200
+        assert resp.json()["slug"] == "my-show-7"
+
+    def test_get_series_by_slug_not_found(self, client, mock_db):
+        mock_db.series.get_by_slug.side_effect = IndexError("not found")
+        resp = client.get("/series/by-slug/nonexistent")
+        assert resp.status_code == 404
+
     def test_get_series_by_owner(self, client, mock_db, ns):
         mock_db.series.list_by_owner.return_value = [ns(**SERIES_FIELDS)]
         resp = client.get("/series/user-1")
@@ -58,6 +94,24 @@ class TestUpdateSeries:
         assert resp.status_code == 200
         assert resp.json()["title"] == "New Title"
         mock_db.series.update.assert_called_once_with(7, title="New Title")
+
+    def test_update_series_slug(self, client, mock_db, ns):
+        mock_db.series.get.return_value = ns(**SERIES_FIELDS)
+        mock_db.series.get_by_slug.side_effect = IndexError("not found")
+        updated = {**SERIES_FIELDS, "slug": "new-slug"}
+        mock_db.series.update.return_value = ns(**updated)
+
+        resp = client.put("/series/7", json={"slug": "new-slug"})
+        assert resp.status_code == 200
+        assert resp.json()["slug"] == "new-slug"
+
+    def test_update_series_duplicate_slug(self, client, mock_db, ns):
+        mock_db.series.get.return_value = ns(**SERIES_FIELDS)
+        other = {**SERIES_FIELDS, "id": 99, "slug": "taken-slug"}
+        mock_db.series.get_by_slug.return_value = ns(**other)
+
+        resp = client.put("/series/7", json={"slug": "taken-slug"})
+        assert resp.status_code == 409
 
     def test_update_series_empty_body(self, client, mock_db, ns):
         mock_db.series.get.return_value = ns(**SERIES_FIELDS)

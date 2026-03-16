@@ -124,6 +124,12 @@ class SeriesRepository(BaseRepository):
     def __init__(self, client):
         super().__init__(client, "series")
 
+    def get_by_slug(self, slug: str):
+        result = self._table.select("*").eq("slug", slug).execute()
+        if not result.data:
+            raise IndexError(f"No series with slug={slug}")
+        return _row(result.data[0])
+
     def list_by_owner(self, owner_id):
         result = self._table.select("*").eq("owner_id", owner_id).execute()
         return _rows(result.data)

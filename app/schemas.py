@@ -33,6 +33,7 @@ class CreateSeriesBody(BaseModel):
     owner_id: str
     title: str
     description: str = ""
+    slug: str
 
 
 class UpdateSeriesBody(BaseModel):
@@ -40,6 +41,7 @@ class UpdateSeriesBody(BaseModel):
     description: Optional[str] = None
     seasons: Optional[str] = None
     fundraise_baseline: Optional[int] = None
+    slug: Optional[str] = None
 
 
 class SeriesResponse(BaseModel):
@@ -47,6 +49,7 @@ class SeriesResponse(BaseModel):
     owner_id: str
     title: str
     description: str
+    slug: Optional[str] = None
     seasons: Optional[str] = None
     fundraise_baseline: Optional[int] = None
     created_ts: int
