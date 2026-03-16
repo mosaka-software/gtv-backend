@@ -1,0 +1,181 @@
+"""Pydantic request/response models for all API endpoints.
+
+Keeps route files focused on logic by centralising validation and serialisation here.
+DB column types come from database/migrations/001_initial_schema.sql and 002_fundraise_seasons.sql.
+"""
+
+from enum import Enum
+from typing import Any, Optional
+
+from pydantic import BaseModel
+
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+
+
+class ProfileResponse(BaseModel):
+    user_id: str
+    username: Optional[str] = None
+
+
+class UpdateProfileBody(BaseModel):
+    username: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Series
+# ---------------------------------------------------------------------------
+
+
+class CreateSeriesBody(BaseModel):
+    owner_id: str
+    title: str
+    description: str = ""
+
+
+class UpdateSeriesBody(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    seasons: Optional[str] = None
+    fundraise_baseline: Optional[int] = None
+
+
+class SeriesResponse(BaseModel):
+    id: int
+    owner_id: str
+    title: str
+    description: str
+    seasons: Optional[str] = None
+    fundraise_baseline: Optional[int] = None
+    created_ts: int
+
+
+# ---------------------------------------------------------------------------
+# Episodes
+# ---------------------------------------------------------------------------
+
+
+class Currency(str, Enum):
+    USD = "usd"
+    EUR = "eur"
+    GBP = "gbp"
+    CAD = "cad"
+    AUD = "aud"
+    JPY = "jpy"
+
+    @classmethod
+    def is_valid(cls, value: str) -> bool:
+        return value in cls._value2member_map_
+
+
+class CreateEpisodeBody(BaseModel):
+    series_id: int
+    title: str
+    description: str
+    bunny_id: str
+    rank: int = 0
+    price: Optional[int] = None
+    currency: str = "usd"
+    release_type: str = "immediate"
+    release_params: dict = {}
+    season: Optional[str] = None
+    hidden: bool = False
+
+
+class UpdateEpisodeBody(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    rank: Optional[int] = None
+    price: Optional[float] = None
+    currency: Optional[str] = None
+    release_type: Optional[str] = None
+    release_kwargs: Optional[str] = None
+    season: Optional[str] = None
+    hidden: Optional[bool] = None
+
+
+class EpisodeResponse(BaseModel):
+    id: int
+    series_id: int
+    title: str
+    description: str
+    rank: Optional[int] = None
+    price: Optional[float] = None
+    currency: Optional[str] = None
+    season: Optional[str] = None
+    hidden: bool = False
+    release_type: Optional[str] = None
+    release_kwargs: Optional[str] = None
+    released: bool = False
+    released_ts: Optional[int] = None
+    created_ts: int
+
+
+class EpisodeListItem(EpisodeResponse):
+    """Extended episode with computed fundraise fields and access info."""
+
+    fundraise_start: Optional[int] = None
+    fundraise_end: Optional[int] = None
+    fundraise_progress: Optional[float] = None
+    has_access: Optional[bool] = None
+
+
+# ---------------------------------------------------------------------------
+# Videos
+# ---------------------------------------------------------------------------
+
+
+class VideoUploadResponse(BaseModel):
+    videoId: str
+    libraryId: str
+    signature: str
+    expirationTime: str
+
+
+# ---------------------------------------------------------------------------
+# Stripe
+# ---------------------------------------------------------------------------
+
+
+class CheckoutSessionResponse(BaseModel):
+    checkout_url: str
+    session_id: str
+
+
+class ConnectOnboardingResponse(BaseModel):
+    onboarding_url: str
+    stripe_account_id: Optional[str] = None
+
+
+class ConnectRefreshResponse(BaseModel):
+    onboarding_url: str
+
+
+class StripeCapabilities(BaseModel):
+    card_payments: str = "inactive"
+    transfers: str = "inactive"
+
+
+class ConnectStatusResponse(BaseModel):
+    connected: bool
+    stripe_account_id: Optional[str] = None
+    onboarding_complete: bool
+    charges_enabled: bool
+    capabilities: StripeCapabilities
+    pending_requirements: list[str] = []
+    errors: list[Any] = []
+
+
+# ---------------------------------------------------------------------------
+# Shared
+# ---------------------------------------------------------------------------
+
+
+class StreamUrlResponse(BaseModel):
+    url: str
+
+
+class HealthResponse(BaseModel):
+    status: str

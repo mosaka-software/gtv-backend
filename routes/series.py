@@ -1,66 +1,54 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 
 from app.dependencies import db
+from schemas import CreateSeriesBody, UpdateSeriesBody, SeriesResponse
 
 router = APIRouter(tags=["series"])
 
 
-def _to_dict(obj):
-    if isinstance(obj, list):
-        return [vars(o) for o in obj]
-    return vars(obj)
-
-
-class CreateSeriesBody(BaseModel):
-    owner_id: str
-    title: str
-    description: str = ""
-
-
-@router.post("/series")
+@router.post("/series", response_model=SeriesResponse, status_code=201)
 def create_series(body: CreateSeriesBody):
     """Create a new series."""
     series = db.series.create(owner_id=body.owner_id, title=body.title, description=body.description)
-    return _to_dict(series)
+    return SeriesResponse(**vars(series))
 
 
-@router.get("/series")
+@router.get("/series", response_model=list[SeriesResponse])
 def get_all_series():
     """Get all series."""
     series_list = db.series.list_all()
-    return JSONResponse(_to_dict(series_list))
+    return [SeriesResponse(**vars(s)) for s in series_list]
 
 
-@router.put("/series/{series_id}")
-async def update_series(request: Request, series_id: int):
-    """Update a series. Accepts JSON body with fields to update."""
+@router.put("/series/{series_id}", response_model=SeriesResponse)
+def update_series(series_id: int, body: UpdateSeriesBody):
+    """Update a series."""
     try:
         series = db.series.get(series_id)
     except IndexError:
         return JSONResponse({"error": "Series not found"}, status_code=404)
 
-    fields = await request.json()
+    fields = body.model_dump(exclude_unset=True)
     if not fields:
-        return _to_dict(series)
+        return SeriesResponse(**vars(series))
 
     updated = db.series.update(series_id, **fields)
-    return _to_dict(updated)
+    return SeriesResponse(**vars(updated))
 
 
-@router.get("/series/by-id/{series_id}")
+@router.get("/series/by-id/{series_id}", response_model=SeriesResponse)
 def get_series_by_id(series_id: int):
     """Get a single series by its numeric ID."""
     try:
         series = db.series.get(series_id)
-        return _to_dict(series)
+        return SeriesResponse(**vars(series))
     except IndexError:
         return JSONResponse({"error": "Series not found"}, status_code=404)
 
 
-@router.get("/series/{owner_id}")
+@router.get("/series/{owner_id}", response_model=list[SeriesResponse])
 def get_series_by_owner(owner_id: str):
     """Get all series for a specific owner."""
     series_list = db.series.list_by_owner(owner_id)
-    return JSONResponse(_to_dict(series_list))
+    return [SeriesResponse(**vars(s)) for s in series_list]

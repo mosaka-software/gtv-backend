@@ -7,6 +7,13 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
+from schemas import (
+    CheckoutSessionResponse,
+    ConnectOnboardingResponse,
+    ConnectRefreshResponse,
+    ConnectStatusResponse,
+    StripeCapabilities,
+)
 
 router = APIRouter(tags=["stripe"])
 
@@ -25,7 +32,7 @@ BASE_URL = f"https://{_railway_domain}" if _railway_domain else "http://localhos
 # ---------------------------------------------------------------------------
 
 
-@router.post("/checkout/create-session")
+@router.post("/checkout/create-session", response_model=CheckoutSessionResponse)
 def create_checkout_session(
     customer_id: str,
     creator_id: str,
@@ -71,11 +78,9 @@ def create_checkout_session(
             stripe_account=stripe_account.stripe_account_id,
         )
 
-        return JSONResponse(
-            {
-                "checkout_url": checkout_session.url,
-                "session_id": checkout_session.id,
-            }
+        return CheckoutSessionResponse(
+            checkout_url=checkout_session.url,
+            session_id=checkout_session.id,
         )
 
     except stripe.error.StripeError as e:
@@ -167,7 +172,7 @@ def _handle_successful_payment(payment_intent: dict):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/stripe/connect")
+@router.post("/stripe/connect", response_model=ConnectOnboardingResponse)
 def create_connected_account(user_id: str):
     """Create a Stripe Express connected account and return the onboarding URL."""
     try:
@@ -179,11 +184,9 @@ def create_connected_account(user_id: str):
                 return_url=BASE_URL + f"/stripe/connect/return?user_id={user_id}",
                 type="account_onboarding",
             )
-            return JSONResponse(
-                {
-                    "onboarding_url": account_link.url,
-                    "stripe_account_id": existing.stripe_account_id,
-                }
+            return ConnectOnboardingResponse(
+                onboarding_url=account_link.url,
+                stripe_account_id=existing.stripe_account_id,
             )
 
         account = stripe.Account.create(
@@ -207,11 +210,9 @@ def create_connected_account(user_id: str):
             type="account_onboarding",
         )
 
-        return JSONResponse(
-            {
-                "onboarding_url": account_link.url,
-                "stripe_account_id": account.id,
-            }
+        return ConnectOnboardingResponse(
+            onboarding_url=account_link.url,
+            stripe_account_id=account.id,
         )
 
     except stripe.error.StripeError as e:
@@ -223,7 +224,7 @@ def create_connected_account(user_id: str):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@router.post("/stripe/connect/refresh")
+@router.post("/stripe/connect/refresh", response_model=ConnectRefreshResponse)
 def refresh_onboarding_link(user_id: str):
     """Generate a new onboarding link for an existing connected account."""
     try:
@@ -238,29 +239,24 @@ def refresh_onboarding_link(user_id: str):
             type="account_onboarding",
         )
 
-        return JSONResponse({"onboarding_url": account_link.url})
+        return ConnectRefreshResponse(onboarding_url=account_link.url)
 
     except stripe.error.StripeError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
 
-@router.get("/stripe/connect/status")
+@router.get("/stripe/connect/status", response_model=ConnectStatusResponse)
 def get_connect_status(user_id: str):
     """Check a creator's Stripe connected account status with live capability details."""
     existing = db.user_stripe_accounts.get_by_user(user_id)
     if not existing:
-        return JSONResponse(
-            {
-                "connected": False,
-                "onboarding_complete": False,
-                "charges_enabled": False,
-                "capabilities": {
-                    "card_payments": "inactive",
-                    "transfers": "inactive",
-                },
-                "pending_requirements": [],
-                "errors": [],
-            }
+        return ConnectStatusResponse(
+            connected=False,
+            onboarding_complete=False,
+            charges_enabled=False,
+            capabilities=StripeCapabilities(),
+            pending_requirements=[],
+            errors=[],
         )
 
     account = stripe.Account.retrieve(existing.stripe_account_id)
@@ -276,19 +272,17 @@ def get_connect_status(user_id: str):
     capabilities = account.get("capabilities", {})
     requirements = account.get("requirements", {})
 
-    return JSONResponse(
-        {
-            "connected": True,
-            "stripe_account_id": existing.stripe_account_id,
-            "onboarding_complete": details_submitted,
-            "charges_enabled": charges_enabled,
-            "capabilities": {
-                "card_payments": capabilities.get("card_payments", "inactive"),
-                "transfers": capabilities.get("transfers", "inactive"),
-            },
-            "pending_requirements": requirements.get("currently_due", []),
-            "errors": requirements.get("errors", []),
-        }
+    return ConnectStatusResponse(
+        connected=True,
+        stripe_account_id=existing.stripe_account_id,
+        onboarding_complete=details_submitted,
+        charges_enabled=charges_enabled,
+        capabilities=StripeCapabilities(
+            card_payments=capabilities.get("card_payments", "inactive"),
+            transfers=capabilities.get("transfers", "inactive"),
+        ),
+        pending_requirements=requirements.get("currently_due", []),
+        errors=requirements.get("errors", []),
     )
 
 

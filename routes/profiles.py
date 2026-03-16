@@ -1,42 +1,37 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
+from schemas import ProfileResponse, UpdateProfileBody
 from utils.jwt_auth import get_current_user
 
 router = APIRouter(tags=["profiles"])
 
 
-def _to_dict(obj):
-    if isinstance(obj, list):
-        return [vars(o) for o in obj]
-    return vars(obj)
-
-
-@router.post("/profiles")
+@router.post("/profiles", response_model=ProfileResponse)
 def create_profile(user_id: str = Depends(get_current_user)):
     """Create a profile during onboarding. user_id comes from JWT."""
     profile = db.profiles.create(user_id=user_id)
-    return _to_dict(profile)
+    return ProfileResponse(**vars(profile))
 
 
-@router.get("/profiles")
+@router.get("/profiles", response_model=ProfileResponse)
 def get_profile(user_id: str = Depends(get_current_user)):
     """Get the authenticated user's profile."""
     profile = db.profiles.get(user_id)
     if not profile:
         return JSONResponse({"error": "Profile not found"}, status_code=404)
-    return _to_dict(profile)
+    return ProfileResponse(**vars(profile))
 
 
-@router.put("/profiles")
-async def update_profile(request: Request, user_id: str = Depends(get_current_user)):
-    """Update the authenticated user's profile. Accepts JSON body with fields to update."""
+@router.put("/profiles", response_model=ProfileResponse)
+def update_profile(body: UpdateProfileBody, user_id: str = Depends(get_current_user)):
+    """Update the authenticated user's profile."""
     profile = db.profiles.get(user_id)
     if not profile:
         return JSONResponse({"error": "Profile not found"}, status_code=404)
-    fields = await request.json()
+    fields = body.model_dump(exclude_unset=True)
     if not fields:
-        return _to_dict(profile)
+        return ProfileResponse(**vars(profile))
     profile = db.profiles.update(user_id, **fields)
-    return _to_dict(profile)
+    return ProfileResponse(**vars(profile))

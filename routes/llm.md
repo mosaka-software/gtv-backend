@@ -15,7 +15,10 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 
 - Each file exports `router = APIRouter(tags=[...])` — included in `app/main.py` via `app.include_router(router)`
 - Routes access the database via `db` imported from `app.dependencies`
-- `_to_dict()` helper converts `SimpleNamespace` objects to dicts for JSON responses
+- **Pydantic models** live in `schemas.py` (project root) — request bodies, response models, and enums
+- Routes use `response_model=XxxResponse` on decorators for auto-serialization and Swagger docs
+- DB `SimpleNamespace` objects are converted via `XxxResponse(**vars(obj))`
+- PUT endpoints use Pydantic bodies with `body.model_dump(exclude_unset=True)` for partial updates
 - Auth uses FastAPI dependency injection: `user_id: str = Depends(get_current_user)` — only added to routes that need it
 - Error responses use `JSONResponse({"error": "..."}, status_code=N)` for backwards compatibility with mobile app
 
@@ -44,6 +47,7 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 | POST | `/series` | No | series | Create series |
 | GET | `/series` | No | series | List all series |
 | PUT | `/series/{series_id}` | No | series | Update series fields (JSON body) |
+| GET | `/series/by-id/{series_id}` | No | series | Get single series by numeric ID |
 | GET | `/series/{owner_id}` | No | series | List series by owner |
 | POST | `/episode` | No | episodes | Create episode with release type |
 | PUT | `/episode/{episode_id}` | No | episodes | Update episode fields (JSON body) |
