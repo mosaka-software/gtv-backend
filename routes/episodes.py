@@ -2,8 +2,11 @@ import json
 import traceback
 from enum import Enum
 
-from fastapi import APIRouter, Depends, Form, Query, Request
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 from app.dependencies import db, bunny
 from utils.jwt_auth import get_current_user
@@ -30,50 +33,50 @@ def _to_dict(obj):
     return vars(obj)
 
 
+class CreateEpisodeBody(BaseModel):
+    series_id: int
+    title: str
+    description: str
+    bunny_id: str
+    rank: int = 0
+    price: Optional[int] = None
+    currency: str = "usd"
+    release_type: str = "immediate"
+    release_params: dict = {}
+    season: Optional[str] = None
+    hidden: bool = False
+
+
 @router.post("/episode")
-def create_episode(
-    series_id: int = Form(),
-    title: str = Form(),
-    description: str = Form(),
-    bunny_id: str = Form(),
-    rank: int = Form(0),
-    price: int = Form(None),
-    currency: str = Form("usd"),
-    release_type: str = Form("immediate"),
-    release_params: str = Form("{}"),
-    season: str = Form(None),
-    hidden: bool = Form(False),
-):
+def create_episode(body: CreateEpisodeBody):
     """Create a new episode and link it to a BunnyVideo.
 
     release_type: 'immediate', 'date', 'fundraise', or 'unreleased'
-    release_params: JSON string with params for the release type
+    release_params: dict with params for the release type
         - date: {"scheduled_release_ts": 1234567890}
         - fundraise: {"fundraise_amount": 5000} (cents)
     """
     try:
-        if not Currency.is_valid(currency):
+        if not Currency.is_valid(body.currency):
             return JSONResponse(
                 {"error": f"Invalid currency. Must be one of: {[c.value for c in Currency]}"},
                 status_code=400,
             )
 
-        release_kwargs = json.loads(release_params) if release_params else {}
-
         episode = db.episodes.create_with_release(
-            release_type=release_type,
-            release_kwargs=release_kwargs,
-            series_id=series_id,
-            title=title,
-            description=description,
-            rank=rank,
-            price=price,
-            currency=currency,
-            season=season,
-            hidden=hidden,
+            release_type=body.release_type,
+            release_kwargs=body.release_params,
+            series_id=body.series_id,
+            title=body.title,
+            description=body.description,
+            rank=body.rank,
+            price=body.price,
+            currency=body.currency,
+            season=body.season,
+            hidden=body.hidden,
         )
 
-        db.bunny_videos.update_by_bunny_id(bunny_id, episode_id=episode.id)
+        db.bunny_videos.update_by_bunny_id(body.bunny_id, episode_id=episode.id)
         return Response(status_code=201)
     except Exception as e:
         print(f"ERROR in create_episode: {e}")
@@ -146,7 +149,12 @@ def get_episode_stream_url(
     user_id: str = Depends(get_current_user),
 ):
     """Get the signed streaming URL for an episode."""
-    if not db.user_access.has_access(user_id, episode_id, "episode"):
+    try:
+        episode = db.episodes.get(episode_id)
+    except IndexError:
+        return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    if episode.price and not db.user_access.has_access(user_id, episode_id, "episode"):
         return JSONResponse({"error": "Access denied"}, status_code=403)
 
     bunny_video = db.bunny_videos.get_by_episode(episode_id)

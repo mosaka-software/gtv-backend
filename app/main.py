@@ -1,8 +1,10 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from utils.logging_config import LoggingMiddleware
 from routes.health import router as health_router
@@ -13,6 +15,18 @@ from routes.videos import router as videos_router
 from routes.stripe import router as stripe_router
 
 app = FastAPI()
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    content_type = request.headers.get("content-type", "")
+    if "application/x-www-form-urlencoded" in content_type:
+        return JSONResponse(
+            {"error": "This endpoint now requires JSON. Please update your app to the latest version."},
+            status_code=415,
+        )
+    return JSONResponse({"error": exc.errors()}, status_code=422)
+
 
 # Middleware — CORSMiddleware must be outermost (added last)
 app.add_middleware(LoggingMiddleware)

@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from app.dependencies import db
 
@@ -12,10 +13,16 @@ def _to_dict(obj):
     return vars(obj)
 
 
+class CreateSeriesBody(BaseModel):
+    owner_id: str
+    title: str
+    description: str = ""
+
+
 @router.post("/series")
-def create_series(owner_id: str = Form(), title: str = Form(), description: str = Form("")):
+def create_series(body: CreateSeriesBody):
     """Create a new series."""
-    series = db.series.create(owner_id=owner_id, title=title, description=description)
+    series = db.series.create(owner_id=body.owner_id, title=body.title, description=body.description)
     return _to_dict(series)
 
 
