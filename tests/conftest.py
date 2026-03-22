@@ -56,6 +56,7 @@ def mock_db():
     with (
         patch("routes.profiles.db", db),
         patch("routes.series.db", db),
+        patch("routes.series_display.db", db),
         patch("routes.episodes.db", db),
         patch("routes.videos.db", db),
         patch("routes.stripe.db", db),

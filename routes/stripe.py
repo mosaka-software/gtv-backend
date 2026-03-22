@@ -3,10 +3,11 @@ import os
 import traceback
 
 import stripe
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
+from utils.jwt_auth import get_current_user
 from app.schemas import (
     CheckoutSessionResponse,
     ConnectOnboardingResponse,
@@ -34,7 +35,6 @@ BASE_URL = f"https://{_railway_domain}" if _railway_domain else "http://localhos
 
 @router.post("/checkout/create-session", response_model=CheckoutSessionResponse)
 def create_checkout_session(
-    customer_id: str,
     creator_id: str,
     series_id: int,
     content_id: int,
@@ -42,8 +42,9 @@ def create_checkout_session(
     title: str,
     price: int,
     currency: str,
+    user_id: str = Depends(get_current_user),
 ):
-    """Create a Stripe Checkout Session for purchasing content."""
+    """Create a Stripe Checkout Session for purchasing content. Customer derived from JWT."""
     try:
         stripe_account = db.user_stripe_accounts.get_by_user(creator_id)
         if not stripe_account:
@@ -68,7 +69,7 @@ def create_checkout_session(
             payment_intent_data={
                 "application_fee_amount": application_fee,
                 "metadata": {
-                    "customer_id": str(customer_id),
+                    "customer_id": str(user_id),
                     "creator_id": str(creator_id),
                     "series_id": str(series_id),
                     "content_id": str(content_id),
@@ -173,7 +174,7 @@ def _handle_successful_payment(payment_intent: dict):
 
 
 @router.post("/stripe/connect", response_model=ConnectOnboardingResponse)
-def create_connected_account(user_id: str):
+def create_connected_account(user_id: str = Depends(get_current_user)):
     """Create a Stripe Express connected account and return the onboarding URL."""
     try:
         existing = db.user_stripe_accounts.get_by_user(user_id)
@@ -225,7 +226,7 @@ def create_connected_account(user_id: str):
 
 
 @router.post("/stripe/connect/refresh", response_model=ConnectRefreshResponse)
-def refresh_onboarding_link(user_id: str):
+def refresh_onboarding_link(user_id: str = Depends(get_current_user)):
     """Generate a new onboarding link for an existing connected account."""
     try:
         existing = db.user_stripe_accounts.get_by_user(user_id)
@@ -246,7 +247,7 @@ def refresh_onboarding_link(user_id: str):
 
 
 @router.get("/stripe/connect/status", response_model=ConnectStatusResponse)
-def get_connect_status(user_id: str):
+def get_connect_status(user_id: str = Depends(get_current_user)):
     """Check a creator's Stripe connected account status with live capability details."""
     existing = db.user_stripe_accounts.get_by_user(user_id)
     if not existing:

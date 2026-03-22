@@ -1,7 +1,9 @@
 """Tests for episode endpoints."""
 
 from types import SimpleNamespace
-from unittest.mock import patch
+
+
+TEST_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 
 EPISODE_FIELDS = dict(
@@ -12,7 +14,7 @@ EPISODE_FIELDS = dict(
 )
 
 SERIES_FIELDS = dict(
-    id=7, owner_id="user-1", title="Show", description="",
+    id=7, owner_id=TEST_USER_ID, title="Show", description="",
     seasons=None, fundraise_baseline=None, created_ts=800,
 )
 
@@ -22,9 +24,10 @@ def _ns(**kwargs):
 
 
 class TestCreateEpisode:
-    def test_create_episode(self, client, mock_db, mock_bunny):
+    def test_create_episode(self, auth_client, mock_db, mock_bunny):
+        mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
         mock_db.episodes.create_with_release.return_value = _ns(**EPISODE_FIELDS)
-        resp = client.post("/episode", json={
+        resp = auth_client.post("/episode", json={
             "series_id": 7, "title": "Ep 1", "description": "First episode",
             "bunny_id": "vid-abc",
         })
@@ -33,47 +36,98 @@ class TestCreateEpisode:
             "vid-abc", episode_id=10,
         )
 
-    def test_create_episode_invalid_currency(self, client, mock_db, mock_bunny):
+    def test_create_episode_requires_auth(self, client):
         resp = client.post("/episode", json={
+            "series_id": 7, "title": "Ep 1", "description": "First episode",
+            "bunny_id": "vid-abc",
+        })
+        assert resp.status_code == 401
+
+    def test_create_episode_forbidden(self, auth_client, mock_db, mock_bunny):
+        """Cannot create an episode on a series you don't own."""
+        other_series = {**SERIES_FIELDS, "owner_id": "other-user"}
+        mock_db.series.get.return_value = _ns(**other_series)
+        resp = auth_client.post("/episode", json={
+            "series_id": 7, "title": "Ep 1", "description": "First episode",
+            "bunny_id": "vid-abc",
+        })
+        assert resp.status_code == 403
+
+    def test_create_episode_invalid_currency(self, auth_client, mock_db, mock_bunny):
+        mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
+        resp = auth_client.post("/episode", json={
             "series_id": 7, "title": "Ep", "description": "D",
             "bunny_id": "vid-1", "currency": "xyz",
         })
         assert resp.status_code == 400
         assert "Invalid currency" in resp.json()["error"]
 
-    def test_create_episode_missing_fields(self, client):
-        resp = client.post("/episode", json={"series_id": 7})
+    def test_create_episode_missing_fields(self, auth_client):
+        resp = auth_client.post("/episode", json={"series_id": 7})
         assert resp.status_code == 422
 
 
 class TestUpdateEpisode:
-    def test_update_episode(self, client, mock_db):
+    def test_update_episode(self, auth_client, mock_db):
         mock_db.episodes.get.return_value = _ns(**EPISODE_FIELDS)
+        mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
         updated = {**EPISODE_FIELDS, "title": "Updated"}
         mock_db.episodes.update.return_value = _ns(**updated)
 
-        resp = client.put("/episode/10", json={"title": "Updated"})
+        resp = auth_client.put("/episode/10", json={"title": "Updated"})
         assert resp.status_code == 200
         assert resp.json()["title"] == "Updated"
 
-    def test_update_episode_not_found(self, client, mock_db):
+    def test_update_episode_requires_auth(self, client):
+        resp = client.put("/episode/10", json={"title": "Updated"})
+        assert resp.status_code == 401
+
+    def test_update_episode_forbidden(self, auth_client, mock_db):
+        """Non-owner cannot update an episode."""
+        mock_db.episodes.get.return_value = _ns(**EPISODE_FIELDS)
+        other_series = {**SERIES_FIELDS, "owner_id": "other-user"}
+        mock_db.series.get.return_value = _ns(**other_series)
+        resp = auth_client.put("/episode/10", json={"title": "Updated"})
+        assert resp.status_code == 403
+
+    def test_update_episode_not_found(self, auth_client, mock_db):
         mock_db.episodes.get.side_effect = IndexError("not found")
-        resp = client.put("/episode/10", json={"title": "X"})
+        resp = auth_client.put("/episode/10", json={"title": "X"})
         assert resp.status_code == 404
 
-    def test_update_episode_empty_body(self, client, mock_db):
+    def test_update_episode_empty_body(self, auth_client, mock_db):
         mock_db.episodes.get.return_value = _ns(**EPISODE_FIELDS)
-        resp = client.put("/episode/10", json={})
+        mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
+        resp = auth_client.put("/episode/10", json={})
         assert resp.status_code == 200
         mock_db.episodes.update.assert_not_called()
 
 
 class TestDeleteEpisode:
-    def test_delete_episode(self, client, mock_db):
-        resp = client.delete("/episode/10")
+    def test_delete_episode(self, auth_client, mock_db):
+        mock_db.episodes.get.return_value = _ns(**EPISODE_FIELDS)
+        mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
+        resp = auth_client.delete("/episode/10")
         assert resp.status_code == 200
         mock_db.bunny_videos.clear_episode.assert_called_once_with(10)
         mock_db.episodes.delete.assert_called_once_with(10)
+
+    def test_delete_episode_requires_auth(self, client):
+        resp = client.delete("/episode/10")
+        assert resp.status_code == 401
+
+    def test_delete_episode_forbidden(self, auth_client, mock_db):
+        """Non-owner cannot delete an episode."""
+        mock_db.episodes.get.return_value = _ns(**EPISODE_FIELDS)
+        other_series = {**SERIES_FIELDS, "owner_id": "other-user"}
+        mock_db.series.get.return_value = _ns(**other_series)
+        resp = auth_client.delete("/episode/10")
+        assert resp.status_code == 403
+
+    def test_delete_episode_not_found(self, auth_client, mock_db):
+        mock_db.episodes.get.side_effect = IndexError("not found")
+        resp = auth_client.delete("/episode/10")
+        assert resp.status_code == 404
 
 
 class TestGetEpisodesBySeriesId:

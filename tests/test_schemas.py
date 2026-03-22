@@ -57,11 +57,11 @@ class TestProfileSchemas:
 
 
 class TestSeriesSchemas:
-    def test_create_series_requires_owner_and_title(self):
+    def test_create_series_requires_title_and_slug(self):
         with pytest.raises(ValidationError):
             CreateSeriesBody()
 
-        s = CreateSeriesBody(owner_id="user-1", title="My Show")
+        s = CreateSeriesBody(title="My Show", slug="my-show")
         assert s.description == ""
 
     def test_update_series_exclude_unset(self):

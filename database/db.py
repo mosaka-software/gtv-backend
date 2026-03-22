@@ -406,6 +406,20 @@ class UserAccessRepository(BaseRepository):
 
 
 # ---------------------------------------------------------------------------
+# Series Display
+# ---------------------------------------------------------------------------
+
+
+class SeriesDisplayRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "series_display")
+
+    def get_by_series(self, series_id):
+        result = self._table.select("*").eq("series_id", series_id).execute()
+        return _row(result.data[0]) if result.data else None
+
+
+# ---------------------------------------------------------------------------
 # User Stripe Accounts
 # ---------------------------------------------------------------------------
 
@@ -462,4 +476,5 @@ class SupabaseDatabase:
         self.bunny_videos = BunnyVideoRepository(self.client)
         self.transactions = TransactionsRepository(self.client)
         self.user_access = UserAccessRepository(self.client)
+        self.series_display = SeriesDisplayRepository(self.client)
         self.user_stripe_accounts = UserStripeAccountRepository(self.client)

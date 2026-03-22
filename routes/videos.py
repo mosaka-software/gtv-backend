@@ -1,16 +1,17 @@
 import traceback
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db, bunny
 from app.schemas import VideoUploadResponse
+from utils.jwt_auth import get_current_user
 
 router = APIRouter(tags=["videos"])
 
 
 @router.post("/videos/create-upload", response_model=VideoUploadResponse)
-def create_video_upload(title: str):
+def create_video_upload(title: str, user_id: str = Depends(get_current_user)):
     """Create a Bunny video, save to DB, and return TUS upload credentials."""
     try:
         video = bunny.create_video(title)

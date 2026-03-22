@@ -1,16 +1,17 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
 from app.schemas import CreateSeriesBody, UpdateSeriesBody, SeriesResponse
+from utils.jwt_auth import get_current_user
 from utils.slug import validate_slug
 
 router = APIRouter(tags=["series"])
 
 
 @router.post("/series", response_model=SeriesResponse, status_code=201)
-def create_series(body: CreateSeriesBody):
-    """Create a new series."""
+def create_series(body: CreateSeriesBody, user_id: str = Depends(get_current_user)):
+    """Create a new series. Owner is derived from JWT."""
     slug_error = validate_slug(body.slug)
     if slug_error:
         return JSONResponse({"error": slug_error}, status_code=400)
@@ -22,7 +23,7 @@ def create_series(body: CreateSeriesBody):
         pass
 
     series = db.series.create(
-        owner_id=body.owner_id,
+        owner_id=user_id,
         title=body.title,
         description=body.description,
         slug=body.slug,
@@ -38,12 +39,15 @@ def get_all_series():
 
 
 @router.put("/series/{series_id}", response_model=SeriesResponse)
-def update_series(series_id: int, body: UpdateSeriesBody):
-    """Update a series."""
+def update_series(series_id: int, body: UpdateSeriesBody, user_id: str = Depends(get_current_user)):
+    """Update a series. Only the owner can update."""
     try:
         series = db.series.get(series_id)
     except IndexError:
         return JSONResponse({"error": "Series not found"}, status_code=404)
+
+    if series.owner_id != user_id:
+        return JSONResponse({"error": "Forbidden"}, status_code=403)
 
     fields = body.model_dump(exclude_unset=True)
     if not fields:

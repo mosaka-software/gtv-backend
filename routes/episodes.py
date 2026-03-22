@@ -19,7 +19,7 @@ router = APIRouter(tags=["episodes"])
 
 
 @router.post("/episode", status_code=201)
-def create_episode(body: CreateEpisodeBody):
+def create_episode(body: CreateEpisodeBody, user_id: str = Depends(get_current_user)):
     """Create a new episode and link it to a BunnyVideo.
 
     release_type: 'immediate', 'date', 'fundraise', or 'unreleased'
@@ -28,6 +28,10 @@ def create_episode(body: CreateEpisodeBody):
         - fundraise: {"fundraise_amount": 5000} (cents)
     """
     try:
+        series = db.series.get(body.series_id)
+        if series.owner_id != user_id:
+            return JSONResponse({"error": "Forbidden"}, status_code=403)
+
         if not Currency.is_valid(body.currency):
             return JSONResponse(
                 {"error": f"Invalid currency. Must be one of: {[c.value for c in Currency]}"},
@@ -56,12 +60,16 @@ def create_episode(body: CreateEpisodeBody):
 
 
 @router.put("/episode/{episode_id}", response_model=EpisodeResponse)
-def update_episode(episode_id: int, body: UpdateEpisodeBody):
-    """Update an episode."""
+def update_episode(episode_id: int, body: UpdateEpisodeBody, user_id: str = Depends(get_current_user)):
+    """Update an episode. Only the series owner can update."""
     try:
         episode = db.episodes.get(episode_id)
     except IndexError:
         return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    series = db.series.get(episode.series_id)
+    if series.owner_id != user_id:
+        return JSONResponse({"error": "Forbidden"}, status_code=403)
 
     fields = body.model_dump(exclude_unset=True)
     if not fields:
@@ -72,8 +80,17 @@ def update_episode(episode_id: int, body: UpdateEpisodeBody):
 
 
 @router.delete("/episode/{episode_id}")
-def delete_episode(episode_id: int):
-    """Delete an episode and unlink any associated videos."""
+def delete_episode(episode_id: int, user_id: str = Depends(get_current_user)):
+    """Delete an episode and unlink any associated videos. Only the series owner can delete."""
+    try:
+        episode = db.episodes.get(episode_id)
+    except IndexError:
+        return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    series = db.series.get(episode.series_id)
+    if series.owner_id != user_id:
+        return JSONResponse({"error": "Forbidden"}, status_code=403)
+
     db.bunny_videos.clear_episode(episode_id)
     db.episodes.delete(episode_id)
     return ""

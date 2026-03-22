@@ -30,7 +30,6 @@ class UpdateProfileBody(BaseModel):
 
 
 class CreateSeriesBody(BaseModel):
-    owner_id: str
     title: str
     description: str = ""
     slug: str
@@ -123,6 +122,21 @@ class EpisodeListItem(EpisodeResponse):
     fundraise_end: Optional[int] = None
     fundraise_progress: Optional[float] = None
     has_access: Optional[bool] = None
+
+
+# ---------------------------------------------------------------------------
+# Series Display
+# ---------------------------------------------------------------------------
+
+
+class SeriesDisplayResponse(BaseModel):
+    id: int
+    series_id: int
+    cover_url: Optional[str] = None
+
+
+class UpdateSeriesDisplayBody(BaseModel):
+    cover_url: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

@@ -9,7 +9,12 @@ Supabase PostgreSQL accessed via the `supabase` Python SDK. All database code li
 
 ## Schema Reference
 
-Read `migrations/001_initial_schema.sql` for the base schema and `migrations/002_fundraise_seasons.sql` for fundraise/seasons additions.
+Migrations (in order):
+- `migrations/001_initial_schema.sql` — base tables (profiles, series, episodes, bunny_videos, transactions, user_access, user_stripe_accounts)
+- `migrations/002_fundraise_seasons.sql` — fundraise/seasons additions
+- `migrations/003_series_slug.sql` — slug column on series
+- `migrations/004_series_display.sql` — series_display table (cover art)
+- `migrations/005_covers_storage_policies.sql` — Supabase storage policies for covers bucket
 
 ## Supabase Auth
 
@@ -48,6 +53,7 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | bunny_videos | id (bigint) | BunnyVideoRepository | Maps to Bunny CDN |
 | transactions | id (bigint) | TransactionsRepository | Stripe payment records |
 | user_access | id (bigint) | UserAccessRepository | Content access grants |
+| series_display | id (bigint) | SeriesDisplayRepository | Cover art URL per series |
 | user_stripe_accounts | id (bigint) | UserStripeAccountRepository | Stripe Connect accounts |
 
 ## Adding a New Table

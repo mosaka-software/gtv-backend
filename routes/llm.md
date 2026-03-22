@@ -6,35 +6,49 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 
 - `health.py` — Health check
 - `profiles.py` — User profile CRUD (auth required)
-- `series.py` — Series CRUD
-- `episodes.py` — Episode CRUD, streaming URLs, release logic
-- `videos.py` — Bunny CDN video upload
-- `stripe.py` — Checkout, payment webhooks, Stripe Connect
+- `series.py` — Series CRUD (auth + ownership for writes)
+- `episodes.py` — Episode CRUD, streaming URLs, release logic (auth + ownership for writes)
+- `series_display.py` — Cover art / display settings (auth + ownership for writes)
+- `videos.py` — Bunny CDN video upload (auth required)
+- `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks)
 
 ## Patterns
 
 - Each file exports `router = APIRouter(tags=[...])` — included in `app/main.py` via `app.include_router(router)`
 - Routes access the database via `db` imported from `app.dependencies`
-- **Pydantic models** live in `schemas.py` (project root) — request bodies, response models, and enums
+- **Pydantic models** live in `app/schemas.py` — request bodies, response models, and enums
 - Routes use `response_model=XxxResponse` on decorators for auto-serialization and Swagger docs
 - DB `SimpleNamespace` objects are converted via `XxxResponse(**vars(obj))`
 - PUT endpoints use Pydantic bodies with `body.model_dump(exclude_unset=True)` for partial updates
-- Auth uses FastAPI dependency injection: `user_id: str = Depends(get_current_user)` — only added to routes that need it
+- Auth uses FastAPI dependency injection: `user_id: str = Depends(get_current_user)`
 - Error responses use `JSONResponse({"error": "..."}, status_code=N)` for backwards compatibility with mobile app
+
+## Access Model
+
+- **Public** — no auth. Read-only browse endpoints (series, episodes, display).
+- **Viewer** — JWT required. Purchasing content, streaming episodes.
+- **Creator** — JWT + ownership check. Mutating series/episodes/display the user owns.
+- **Self** — JWT required. Acting on own Stripe Connect account (user derived from JWT).
+- **Webhook** — Stripe signature verification (no JWT).
+
+Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT — never accepted from request body or query params.
 
 ## Authentication
 
 - Mobile app: `Authorization: Bearer <token>` header
-- Web app: `access_token` cookie
+- Web app: `access_token` cookie (or Authorization header)
 - `get_current_user` (in `utils/jwt_auth.py`) checks header first, falls back to cookie — same Supabase verification either way
-- Auth is opt-in per route via `Depends(get_current_user)`, not global middleware
+- Auth is enforced per route via `Depends(get_current_user)`
 - Webhook endpoints (`/stripe/webhook`, `/stripe/connect/webhook`) skip JWT auth — they verify Stripe signatures directly
+- Ownership checks: fetch the series, verify `series.owner_id == user_id`, return 403 if not
 
 ## Adding a New Route
 
 1. Pick the appropriate `routes/<domain>.py` file (or create a new one)
 2. Add the endpoint to the existing `router`
-3. If creating a new file: define `router = APIRouter(tags=["domain"])` and add `app.include_router(router)` in `app/main.py`
+3. Add `Depends(get_current_user)` if the route mutates data or is user-specific
+4. Add ownership check if the route modifies a resource (series, episode, display)
+5. If creating a new file: define `router = APIRouter(tags=["domain"])` and add `app.include_router(router)` in `app/main.py`
 
 ## Endpoint Reference
 
@@ -44,20 +58,23 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 | POST | `/profiles` | JWT | profiles | Create profile during onboarding |
 | GET | `/profiles` | JWT | profiles | Get authenticated user's profile |
 | PUT | `/profiles` | JWT | profiles | Update profile fields (JSON body) |
-| POST | `/series` | No | series | Create series |
+| POST | `/series` | JWT (creator) | series | Create series (owner derived from JWT) |
 | GET | `/series` | No | series | List all series |
-| PUT | `/series/{series_id}` | No | series | Update series fields (JSON body) |
+| PUT | `/series/{series_id}` | JWT + owner | series | Update series fields (JSON body) |
 | GET | `/series/by-id/{series_id}` | No | series | Get single series by numeric ID |
+| GET | `/series/by-slug/{slug}` | No | series | Get single series by URL slug |
 | GET | `/series/{owner_id}` | No | series | List series by owner |
-| POST | `/episode` | No | episodes | Create episode with release type |
-| PUT | `/episode/{episode_id}` | No | episodes | Update episode fields (JSON body) |
-| DELETE | `/episode/{episode_id}` | No | episodes | Delete episode |
+| GET | `/series/{series_id}/display` | No | series_display | Get display settings (auto-creates if missing) |
+| PUT | `/series/{series_id}/display` | JWT + owner | series_display | Update display settings |
+| POST | `/episode` | JWT + owner | episodes | Create episode with release type |
+| PUT | `/episode/{episode_id}` | JWT + owner | episodes | Update episode fields (JSON body) |
+| DELETE | `/episode/{episode_id}` | JWT + owner | episodes | Delete episode |
 | GET | `/episodes/{series_id}` | No | episodes | List episodes by series (with release checks) |
 | GET | `/episode/stream/{episode_id}` | JWT | episodes | Signed stream URL (access check) |
-| POST | `/videos/create-upload` | No | videos | Bunny video placeholder + TUS credentials |
-| POST | `/checkout/create-session` | No | stripe | Stripe checkout session |
+| POST | `/videos/create-upload` | JWT | videos | Bunny video placeholder + TUS credentials |
+| POST | `/checkout/create-session` | JWT | stripe | Stripe checkout session (customer from JWT) |
 | POST | `/stripe/webhook` | Stripe sig | stripe | Payment webhook |
-| POST | `/stripe/connect` | No | stripe | Create/resume Stripe Connect onboarding |
-| POST | `/stripe/connect/refresh` | No | stripe | Refresh onboarding link |
-| GET | `/stripe/connect/status` | No | stripe | Check connect account status |
+| POST | `/stripe/connect` | JWT | stripe | Create/resume Stripe Connect onboarding (user from JWT) |
+| POST | `/stripe/connect/refresh` | JWT | stripe | Refresh onboarding link (user from JWT) |
+| GET | `/stripe/connect/status` | JWT | stripe | Check connect account status (user from JWT) |
 | POST | `/stripe/connect/webhook` | Stripe sig | stripe | Connect account update webhook |

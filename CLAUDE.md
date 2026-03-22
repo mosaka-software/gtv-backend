@@ -70,4 +70,4 @@ Test fixtures live in `tests/conftest.py` (mock db, mock bunny, auth override, T
 FastAPI auto-generates interactive API docs from route definitions:
 
 - **Local**: `http://localhost:5001/docs` (Swagger UI) / `http://localhost:5001/redoc`
-- **Production**: `https://guillotine-api-production.up.railway.app/docs` / `https://guillotine-api-production.up.railway.app/redoc`
+- **Production**: `https://gtv-backend-fastapi-production.up.railway.app/docs` / `https://gtv-backend-fastapi-production.up.railway.app/redoc`
