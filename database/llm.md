@@ -9,12 +9,10 @@ Supabase PostgreSQL accessed via the `supabase` Python SDK. All database code li
 
 ## Schema Reference
 
-Migrations (in order):
-- `migrations/001_initial_schema.sql` — base tables (profiles, series, episodes, bunny_videos, transactions, user_access, user_stripe_accounts)
-- `migrations/002_fundraise_seasons.sql` — fundraise/seasons additions
-- `migrations/003_series_slug.sql` — slug column on series
-- `migrations/004_series_display.sql` — series_display table (cover art)
-- `migrations/005_covers_storage_policies.sql` — Supabase storage policies for covers bucket
+Migrations:
+- `migrations/001_full_schema.sql` — complete schema: all tables, indexes, functions, and storage policies. Run once on a fresh Supabase project.
+
+Future migrations should be numbered sequentially starting from `002_`.
 
 ## Supabase Auth
 
@@ -48,8 +46,8 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | Table | Primary Key | Repository | Notes |
 |---|---|---|---|
 | profiles | user_id (uuid) | ProfilesRepository | Linked to Supabase Auth |
-| series | id (bigint) | SeriesRepository | Owned by a user. Has `seasons` (JSON list) and `fundraise_baseline` |
-| episodes | id (bigint) | EpisodeRepository | Has release conditions, `season`, `hidden` |
+| series | id (bigint) | SeriesRepository | Owned by a user. Has `seasons` (JSON list), `fundraise_baseline`, `status` |
+| episodes | id (bigint) | EpisodeRepository | Has release conditions, `season`, `hidden`, `status` |
 | bunny_videos | id (bigint) | BunnyVideoRepository | Maps to Bunny CDN |
 | transactions | id (bigint) | TransactionsRepository | Stripe payment records |
 | user_access | id (bigint) | UserAccessRepository | Content access grants |
@@ -58,15 +56,16 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 
 ## Adding a New Table
 
-1. **Create the table in Supabase** via the dashboard or SQL editor
-2. **Export the schema** — run the query below in Supabase SQL Editor and paste the result:
-   ```sql
-   select table_name, column_name, data_type, is_nullable, column_default
-   from information_schema.columns
-   where table_schema = 'public' and table_name = '<your_table>'
-   order by ordinal_position;
-   ```
-3. **Add a migration file** in `migrations/` (e.g., `002_create_foo.sql`) with the CREATE TABLE statement
-4. **Add a repository class** in `db.py`, extending `BaseRepository` if the table uses a standard `id` primary key
-5. **Register the repository** in `SupabaseDatabase.__init__`
-6. **Update the table above** in this file
+1. **Write a migration file** in `migrations/` numbered sequentially (e.g., `002_create_foo.sql`) with the CREATE TABLE statement. Use `IF NOT EXISTS` for idempotency.
+2. **Run the migration in the Supabase SQL editor** — copy-paste and execute. This must happen BEFORE deploying backend code that references the new table.
+3. **Add a repository class** in `db.py`, extending `BaseRepository` if the table uses a standard `id` primary key
+4. **Register the repository** in `SupabaseDatabase.__init__`
+5. **Update this file** — add the migration to the Schema Reference list and add the table to Current Tables
+
+## Modifying an Existing Table
+
+1. **Write a migration file** in `migrations/` (e.g., `002_add_column.sql`). Use `IF NOT EXISTS` / `IF EXISTS` for idempotency.
+2. **Run the migration in the Supabase SQL editor** BEFORE deploying.
+3. **Update repository code** in `db.py` if the change affects queries or filtering
+4. **Update schemas** in `app/schemas.py` to include new fields in request/response models
+5. **Update this file** — add the migration to Schema Reference and update Current Tables

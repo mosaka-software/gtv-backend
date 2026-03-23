@@ -83,6 +83,8 @@ def get_series_by_slug(slug: str):
     """Get a single series by its URL slug."""
     try:
         series = db.series.get_by_slug(slug)
+        if getattr(series, "status", "active") == "deleted":
+            return JSONResponse({"error": "Series not found"}, status_code=404)
         return SeriesResponse(**vars(series))
     except IndexError:
         return JSONResponse({"error": "Series not found"}, status_code=404)

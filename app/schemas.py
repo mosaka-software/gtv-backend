@@ -33,6 +33,7 @@ class CreateSeriesBody(BaseModel):
     title: str
     description: str = ""
     slug: str
+    status: str = "active"
 
 
 class UpdateSeriesBody(BaseModel):
@@ -41,6 +42,7 @@ class UpdateSeriesBody(BaseModel):
     seasons: Optional[str] = None
     fundraise_baseline: Optional[int] = None
     slug: Optional[str] = None
+    status: Optional[str] = None
 
 
 class SeriesResponse(BaseModel):
@@ -51,6 +53,7 @@ class SeriesResponse(BaseModel):
     slug: Optional[str] = None
     seasons: Optional[str] = None
     fundraise_baseline: Optional[int] = None
+    status: str = "active"
     created_ts: int
 
 
@@ -84,6 +87,7 @@ class CreateEpisodeBody(BaseModel):
     release_params: dict = {}
     season: Optional[str] = None
     hidden: bool = False
+    status: str = "active"
 
 
 class UpdateEpisodeBody(BaseModel):
@@ -96,6 +100,7 @@ class UpdateEpisodeBody(BaseModel):
     release_kwargs: Optional[str] = None
     season: Optional[str] = None
     hidden: Optional[bool] = None
+    status: Optional[str] = None
 
 
 class EpisodeResponse(BaseModel):
@@ -108,6 +113,7 @@ class EpisodeResponse(BaseModel):
     currency: Optional[str] = None
     season: Optional[str] = None
     hidden: bool = False
+    status: str = "active"
     release_type: Optional[str] = None
     release_kwargs: Optional[str] = None
     released: bool = False

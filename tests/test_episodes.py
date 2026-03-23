@@ -109,8 +109,7 @@ class TestDeleteEpisode:
         mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
         resp = auth_client.delete("/episode/10")
         assert resp.status_code == 200
-        mock_db.bunny_videos.clear_episode.assert_called_once_with(10)
-        mock_db.episodes.delete.assert_called_once_with(10)
+        mock_db.episodes.update.assert_called_once_with(10, status="deleted")
 
     def test_delete_episode_requires_auth(self, client):
         resp = client.delete("/episode/10")

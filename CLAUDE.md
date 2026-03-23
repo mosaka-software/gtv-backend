@@ -40,7 +40,8 @@ gtv_backend_fastapi/
 
 After completing work, update the relevant `llm.md` files so future sessions have accurate context:
 
-- **Added/changed a table or repository?** → Update `database/llm.md`
+- **Added/changed a column or table?** → Write a migration file in `database/migrations/` and update `database/llm.md`. See "Database Migrations" below.
+- **Added/changed a repository?** → Update `database/llm.md`
 - **Added/changed an API route?** → Update `routes/llm.md`
 - **Changed project structure or conventions?** → Update this file (`CLAUDE.md`)
 - **Changed `schemas.py`?** → Deploy the backend first, then rebuild the web app. The React frontend (`gtv_web_react`) auto-generates its TypeScript types by fetching the OpenAPI spec from the production backend during `build`/`deploy`.
@@ -58,6 +59,43 @@ When adding new features or endpoints, follow test-driven development:
 This applies to new routes, schema changes, and business logic. Bug fixes should also start with a failing test that reproduces the bug.
 
 Test fixtures live in `tests/conftest.py` (mock db, mock bunny, auth override, TestClient). See existing tests for patterns.
+
+## Database Migrations
+
+The database schema is managed through sequential SQL migration files in `database/migrations/`. Supabase does NOT auto-migrate — migrations must be run manually.
+
+### When a migration is needed
+
+Any change that touches the database schema requires a migration:
+- Adding or removing a column
+- Adding or removing a table
+- Changing column types, defaults, or constraints
+- Adding indexes, policies, or storage buckets
+
+Code-only changes (new routes, schema validation, business logic) do NOT need a migration.
+
+### How to create and run a migration
+
+1. **Create a migration file** in `database/migrations/` numbered sequentially (e.g., `002_add_foo.sql`). Check existing files to find the next number.
+2. **Write idempotent SQL** — use `IF NOT EXISTS` / `IF EXISTS` so the migration is safe to run more than once.
+3. **Run the migration in the Supabase SQL editor** — copy-paste the SQL and execute it. This must happen BEFORE deploying the backend code that depends on the new schema.
+4. **Update `database/llm.md`** — add the new migration to the Schema Reference list and update the Current Tables section if columns/tables changed.
+
+### Why this matters
+
+The backend code assumes the database schema matches what the code expects. If you deploy code that references a column that doesn't exist yet, the app will crash in production. Always run migrations first, deploy second.
+
+## Deploy Workflow
+
+The backend's OpenAPI spec is the single source of truth for the React frontend's TypeScript types. When backend schemas change, follow this order:
+
+1. **Run database migrations** → See "Database Migrations" above. Must be done BEFORE deploying.
+2. **Push backend to main** → Railway auto-deploys
+3. **Verify deploy is live** → Check `/docs` on production
+4. **Regenerate frontend types** → Run `npm run generate-types` in `gtv_web_react` (fetches from production URL)
+5. **Commit and push the web app** with updated types
+
+Do NOT skip step 1 — the database schema must match what the code expects. Do NOT skip step 2 — the web app must always match what's deployed in production.
 
 ## Commands
 

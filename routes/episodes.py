@@ -81,7 +81,7 @@ def update_episode(episode_id: int, body: UpdateEpisodeBody, user_id: str = Depe
 
 @router.delete("/episode/{episode_id}")
 def delete_episode(episode_id: int, user_id: str = Depends(get_current_user)):
-    """Delete an episode and unlink any associated videos. Only the series owner can delete."""
+    """Soft-delete an episode by setting status to 'deleted'. Only the series owner can delete."""
     try:
         episode = db.episodes.get(episode_id)
     except IndexError:
@@ -91,8 +91,7 @@ def delete_episode(episode_id: int, user_id: str = Depends(get_current_user)):
     if series.owner_id != user_id:
         return JSONResponse({"error": "Forbidden"}, status_code=403)
 
-    db.bunny_videos.clear_episode(episode_id)
-    db.episodes.delete(episode_id)
+    db.episodes.update(episode_id, status="deleted")
     return ""
 
 

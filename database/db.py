@@ -130,8 +130,12 @@ class SeriesRepository(BaseRepository):
             raise IndexError(f"No series with slug={slug}")
         return _row(result.data[0])
 
+    def list_all(self):
+        result = self._table.select("*").eq("status", "active").execute()
+        return _rows(result.data)
+
     def list_by_owner(self, owner_id):
-        result = self._table.select("*").eq("owner_id", owner_id).execute()
+        result = self._table.select("*").eq("owner_id", owner_id).neq("status", "deleted").execute()
         return _rows(result.data)
 
 
@@ -181,7 +185,7 @@ class EpisodeRepository(BaseRepository):
         cumulative = fundraise_baseline
 
         for ep in episodes:
-            if ep.hidden:
+            if ep.hidden or getattr(ep, "status", "active") != "active":
                 continue
 
             release_type = ep.release_type or "immediate"
@@ -279,6 +283,9 @@ class EpisodeRepository(BaseRepository):
             fundraise_baseline = self._check_releases(
                 episodes, fundraise_baseline, series_total
             )
+
+        # Always exclude deleted episodes
+        episodes = [ep for ep in episodes if getattr(ep, "status", "active") != "deleted"]
 
         if not include_hidden:
             episodes = [ep for ep in episodes if not ep.hidden]
