@@ -1,5 +1,7 @@
 # GTV Backend (FastAPI)
 
+> **After context compaction**: Re-read this file and any relevant `llm.md` files before continuing work. Key facts: deploy by pushing to `main` (Railway auto-deploys), run migrations in Supabase SQL editor BEFORE deploying, test with `/Users/macbrennan/opt/anaconda3/envs/guillotine/bin/python -m pytest tests/ -v`.
+
 FastAPI-based backend for the GTV streaming platform.
 
 ## Tech Stack
@@ -90,7 +92,7 @@ The backend code assumes the database schema matches what the code expects. If y
 The backend's OpenAPI spec is the single source of truth for the React frontend's TypeScript types. When backend schemas change, follow this order:
 
 1. **Run database migrations** → See "Database Migrations" above. Must be done BEFORE deploying.
-2. **Push backend to main** → Railway auto-deploys
+2. **Push backend to main** → Railway auto-deploys via GitHub integration (do NOT use `make deploy`)
 3. **Verify deploy is live** → Check `/docs` on production
 4. **Regenerate frontend types** → Run `npm run generate-types` in `gtv_web_react` (fetches from production URL)
 5. **Commit and push the web app** with updated types
@@ -101,7 +103,7 @@ Do NOT skip step 1 — the database schema must match what the code expects. Do 
 
 - `make serve` — run the dev server (port 5001, with reload)
 - `make test` — run test suite with coverage
-- `make deploy` — deploy to Railway
+- Deploy: push to `main` branch (Railway auto-deploys via GitHub integration)
 
 ## API Docs
 

@@ -136,7 +136,6 @@ class EpisodeListItem(EpisodeResponse):
 
 
 class SeriesDisplayResponse(BaseModel):
-    id: int
     series_id: int
     cover_url: Optional[str] = None
 

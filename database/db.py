@@ -425,6 +425,12 @@ class SeriesDisplayRepository(BaseRepository):
         result = self._table.select("*").eq("series_id", series_id).execute()
         return _row(result.data[0]) if result.data else None
 
+    def update(self, series_id, **fields):
+        result = self._table.update(fields).eq("series_id", series_id).execute()
+        if result.data:
+            return _row(result.data[0])
+        return None
+
 
 # ---------------------------------------------------------------------------
 # User Stripe Accounts

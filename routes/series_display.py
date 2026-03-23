@@ -51,5 +51,5 @@ def update_series_display(series_id: int, body: UpdateSeriesDisplayBody, user_id
     if not fields:
         return SeriesDisplayResponse(**vars(display))
 
-    updated = db.series_display.update(display.id, **fields)
+    updated = db.series_display.update(display.series_id, **fields)
     return SeriesDisplayResponse(**vars(updated))
