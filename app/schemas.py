@@ -202,6 +202,7 @@ class MyTicketResponse(BaseModel):
     event_venue_name: str
     event_venue_address: Optional[str] = None
     event_start_ts: int
+    event_status: str = "active"
     series_title: str
     series_slug: Optional[str] = None
 

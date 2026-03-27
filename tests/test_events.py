@@ -112,7 +112,7 @@ class TestDeleteEvent:
         mock_db.series.get.return_value = _ns(**SERIES_FIELDS)
         resp = auth_client.delete("/events/20")
         assert resp.status_code == 200
-        mock_db.events.update.assert_called_once_with(20, status="deleted")
+        mock_db.events.update.assert_called_once_with(20, status="cancelled")
 
     def test_delete_event_requires_auth(self, client):
         resp = client.delete("/events/20")
@@ -240,6 +240,7 @@ class TestMyTickets:
         data = resp.json()
         assert len(data) == 1
         assert data[0]["event_title"] == "Live Show"
+        assert data[0]["event_status"] == "active"
         assert data[0]["series_title"] == "Show"
         assert data[0]["ticket_id"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 

@@ -1,7 +1,7 @@
 import time
 import traceback
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
@@ -84,7 +84,7 @@ def update_event(event_id: int, body: UpdateEventBody, user_id: str = Depends(ge
 
 @router.delete("/events/{event_id}")
 def delete_event(event_id: int, user_id: str = Depends(get_current_user)):
-    """Soft-delete an event by setting status to 'deleted'."""
+    """Cancel an event by setting status to 'cancelled'."""
     event = _get_event_or_404(event_id)
     if not event:
         return JSONResponse({"error": "Event not found"}, status_code=404)
@@ -92,7 +92,7 @@ def delete_event(event_id: int, user_id: str = Depends(get_current_user)):
     if not _check_event_ownership(event, user_id):
         return JSONResponse({"error": "Forbidden"}, status_code=403)
 
-    db.events.update(event_id, status="deleted")
+    db.events.update(event_id, status="cancelled")
     return ""
 
 
@@ -102,9 +102,12 @@ def delete_event(event_id: int, user_id: str = Depends(get_current_user)):
 
 
 @router.get("/events/series/{series_id}", response_model=list[EventResponse])
-def list_events_by_series(series_id: int):
-    """List all events for a series (excludes deleted)."""
-    events = db.events.list_by_series(series_id)
+def list_events_by_series(
+    series_id: int,
+    include_cancelled: bool = Query(default=False),
+):
+    """List all events for a series. Pass include_cancelled=true for creator view."""
+    events = db.events.list_by_series(series_id, include_cancelled=include_cancelled)
     items = []
     for ev in events:
         tickets_sold = db.event_registrations.count_by_event(ev.id)
@@ -137,6 +140,7 @@ def get_my_tickets(user_id: str = Depends(get_current_user)):
             event_venue_name=event.venue_name,
             event_venue_address=event.venue_address,
             event_start_ts=event.start_ts,
+            event_status=getattr(event, "status", "active"),
             series_title=series.title,
             series_slug=getattr(series, "slug", None),
         ))

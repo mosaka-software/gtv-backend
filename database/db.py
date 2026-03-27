@@ -302,14 +302,15 @@ class EventsRepository(BaseRepository):
     def __init__(self, client):
         super().__init__(client, "events")
 
-    def list_by_series(self, series_id):
-        result = (
+    def list_by_series(self, series_id, include_cancelled=False):
+        query = (
             self._table.select("*")
             .eq("series_id", series_id)
             .neq("status", "deleted")
-            .order("start_ts")
-            .execute()
         )
+        if not include_cancelled:
+            query = query.neq("status", "cancelled")
+        result = query.order("start_ts").execute()
         return _rows(result.data)
 
     def list_by_creator(self, creator_id):
