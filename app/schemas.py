@@ -138,10 +138,12 @@ class EpisodeListItem(EpisodeResponse):
 class SeriesDisplayResponse(BaseModel):
     series_id: int
     cover_url: Optional[str] = None
+    template: Optional[str] = None
 
 
 class UpdateSeriesDisplayBody(BaseModel):
     cover_url: Optional[str] = None
+    template: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

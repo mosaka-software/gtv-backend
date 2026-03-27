@@ -4,7 +4,7 @@
 TEST_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 
-DISPLAY_FIELDS = dict(id=1, series_id=7, cover_url=None)
+DISPLAY_FIELDS = dict(id=1, series_id=7, cover_url=None, template=None)
 
 SERIES_FIELDS = dict(
     id=7, owner_id=TEST_USER_ID, title="Show", description="",
@@ -86,10 +86,28 @@ class TestUpdateSeriesDisplay:
 
     def test_clear_cover_url(self, auth_client, mock_db, ns):
         mock_db.series.get.return_value = ns(**SERIES_FIELDS)
-        mock_db.series_display.get_by_series.return_value = ns(id=1, series_id=7, cover_url="https://example.com/old.jpg")
+        mock_db.series_display.get_by_series.return_value = ns(id=1, series_id=7, cover_url="https://example.com/old.jpg", template=None)
         updated = {**DISPLAY_FIELDS, "cover_url": None}
         mock_db.series_display.update.return_value = ns(**updated)
 
         resp = auth_client.put("/series/7/display", json={"cover_url": None})
         assert resp.status_code == 200
         assert resp.json()["cover_url"] is None
+
+    def test_update_template(self, auth_client, mock_db, ns):
+        mock_db.series.get.return_value = ns(**SERIES_FIELDS)
+        mock_db.series_display.get_by_series.return_value = ns(**DISPLAY_FIELDS)
+        updated = {**DISPLAY_FIELDS, "template": "series"}
+        mock_db.series_display.update.return_value = ns(**updated)
+
+        resp = auth_client.put("/series/7/display", json={"template": "series"})
+        assert resp.status_code == 200
+        assert resp.json()["template"] == "series"
+
+    def test_get_display_includes_template(self, client, mock_db, ns):
+        mock_db.series_display.get_by_series.return_value = ns(
+            id=1, series_id=7, cover_url=None, template="film"
+        )
+        resp = client.get("/series/7/display")
+        assert resp.status_code == 200
+        assert resp.json()["template"] == "film"
