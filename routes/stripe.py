@@ -147,7 +147,7 @@ def _handle_successful_payment(payment_intent: dict):
     if existing:
         return
 
-    db.transactions.create(
+    transaction = db.transactions.create(
         stripe_transaction_id=stripe_transaction_id,
         customer_id=customer_id,
         creator_id=creator_id,
@@ -158,14 +158,23 @@ def _handle_successful_payment(payment_intent: dict):
         currency=currency,
     )
 
-    db.user_access.grant_access(
-        user_id=customer_id,
-        series_id=series_id,
-        content_id=content_id,
-        content_type=content_type,
-    )
+    if content_type == "event":
+        db.event_registrations.create_registration(
+            event_id=int(content_id),
+            user_id=customer_id,
+            price_paid=amount,
+            currency=currency,
+            transaction_id=transaction.id,
+        )
+    else:
+        db.user_access.grant_access(
+            user_id=customer_id,
+            series_id=series_id,
+            content_id=content_id,
+            content_type=content_type,
+        )
 
-    print(f"Payment successful: user {customer_id} now has access to {content_type} {content_id}")
+    print(f"Payment successful: user {customer_id} — {content_type} {content_id}")
 
 
 # ---------------------------------------------------------------------------

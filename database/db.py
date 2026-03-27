@@ -294,6 +294,94 @@ class EpisodeRepository(BaseRepository):
 
 
 # ---------------------------------------------------------------------------
+# Events
+# ---------------------------------------------------------------------------
+
+
+class EventsRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "events")
+
+    def list_by_series(self, series_id):
+        result = (
+            self._table.select("*")
+            .eq("series_id", series_id)
+            .neq("status", "deleted")
+            .order("start_ts")
+            .execute()
+        )
+        return _rows(result.data)
+
+    def list_by_creator(self, creator_id):
+        result = (
+            self._table.select("*")
+            .eq("creator_id", creator_id)
+            .neq("status", "deleted")
+            .order("start_ts")
+            .execute()
+        )
+        return _rows(result.data)
+
+
+# ---------------------------------------------------------------------------
+# Event Registrations
+# ---------------------------------------------------------------------------
+
+
+class EventRegistrationsRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "event_registrations")
+
+    def list_by_event(self, event_id):
+        result = (
+            self._table.select("*")
+            .eq("event_id", event_id)
+            .eq("status", "active")
+            .execute()
+        )
+        return _rows(result.data)
+
+    def list_by_user(self, user_id):
+        result = (
+            self._table.select("*")
+            .eq("user_id", user_id)
+            .eq("status", "active")
+            .order("created_ts", desc=True)
+            .execute()
+        )
+        return _rows(result.data)
+
+    def get_by_event_and_user(self, event_id, user_id):
+        result = (
+            self._table.select("*")
+            .eq("event_id", event_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return _row(result.data[0]) if result.data else None
+
+    def count_by_event(self, event_id) -> int:
+        result = (
+            self._table.select("id", count="exact")
+            .eq("event_id", event_id)
+            .eq("status", "active")
+            .execute()
+        )
+        return result.count or 0
+
+    def create_registration(self, event_id, user_id, price_paid, currency, transaction_id=None):
+        fields = {
+            "event_id": event_id,
+            "user_id": user_id,
+            "price_paid": price_paid,
+            "currency": currency,
+        }
+        if transaction_id is not None:
+            fields["transaction_id"] = transaction_id
+        return self.create(**fields)
+
+
+# ---------------------------------------------------------------------------
 # Bunny Videos
 # ---------------------------------------------------------------------------
 
@@ -486,6 +574,8 @@ class SupabaseDatabase:
         self.profiles = ProfilesRepository(self.client)
         self.series = SeriesRepository(self.client)
         self.episodes = EpisodeRepository(self.client)
+        self.events = EventsRepository(self.client)
+        self.event_registrations = EventRegistrationsRepository(self.client)
         self.bunny_videos = BunnyVideoRepository(self.client)
         self.transactions = TransactionsRepository(self.client)
         self.user_access = UserAccessRepository(self.client)

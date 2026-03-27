@@ -131,6 +131,82 @@ class EpisodeListItem(EpisodeResponse):
 
 
 # ---------------------------------------------------------------------------
+# Events
+# ---------------------------------------------------------------------------
+
+
+class CreateEventBody(BaseModel):
+    series_id: int
+    title: str
+    description: str = ""
+    venue_name: str
+    venue_address: str = ""
+    start_ts: int
+    end_ts: int
+    capacity: Optional[int] = None
+    price: int = 0
+    currency: str = "usd"
+
+
+class UpdateEventBody(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    venue_name: Optional[str] = None
+    venue_address: Optional[str] = None
+    start_ts: Optional[int] = None
+    end_ts: Optional[int] = None
+    capacity: Optional[int] = None
+    price: Optional[int] = None
+    currency: Optional[str] = None
+    status: Optional[str] = None
+
+
+class EventResponse(BaseModel):
+    id: int
+    series_id: int
+    creator_id: str
+    title: str
+    description: Optional[str] = None
+    venue_name: str
+    venue_address: Optional[str] = None
+    start_ts: int
+    end_ts: int
+    capacity: Optional[int] = None
+    price: int = 0
+    currency: str = "usd"
+    status: str = "active"
+    tickets_sold: int = 0
+    created_ts: int
+
+
+class EventRegistrationResponse(BaseModel):
+    id: int
+    event_id: int
+    user_id: str
+    ticket_id: str
+    price_paid: int
+    currency: str = "usd"
+    status: str = "active"
+    created_ts: int
+
+
+class MyTicketResponse(BaseModel):
+    id: int
+    event_id: int
+    ticket_id: str
+    price_paid: int
+    currency: str = "usd"
+    status: str = "active"
+    created_ts: int
+    event_title: str
+    event_venue_name: str
+    event_venue_address: Optional[str] = None
+    event_start_ts: int
+    series_title: str
+    series_slug: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
 # Series Display
 # ---------------------------------------------------------------------------
 

@@ -11,6 +11,7 @@ from routes.health import router as health_router
 from routes.profiles import router as profiles_router
 from routes.series import router as series_router
 from routes.episodes import router as episodes_router
+from routes.events import router as events_router
 from routes.videos import router as videos_router
 from routes.series_display import router as series_display_router
 from routes.stripe import router as stripe_router
@@ -44,6 +45,7 @@ app.include_router(health_router)
 app.include_router(profiles_router)
 app.include_router(series_router)
 app.include_router(episodes_router)
+app.include_router(events_router)
 app.include_router(series_display_router)
 app.include_router(videos_router)
 app.include_router(stripe_router)

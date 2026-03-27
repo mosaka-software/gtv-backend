@@ -10,7 +10,8 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 - `episodes.py` — Episode CRUD, streaming URLs, release logic (auth + ownership for writes)
 - `series_display.py` — Cover art / display settings (auth + ownership for writes)
 - `videos.py` — Bunny CDN video upload (auth required)
-- `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks)
+- `events.py` — Event CRUD, free RSVP, ticket holder listing, my-tickets (auth + ownership for writes)
+- `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks). Webhook branches on `content_type`: episode→user_access, event→event_registration
 
 ## Patterns
 
@@ -72,6 +73,14 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT �
 | GET | `/episodes/{series_id}` | No | episodes | List episodes by series (with release checks) |
 | GET | `/episode/stream/{episode_id}` | JWT | episodes | Signed stream URL (access check) |
 | POST | `/videos/create-upload` | JWT | videos | Bunny video placeholder + TUS credentials |
+| POST | `/events` | JWT + owner | events | Create event (creator from JWT, ownership via series) |
+| PUT | `/events/{event_id}` | JWT + owner | events | Update event fields (JSON body) |
+| DELETE | `/events/{event_id}` | JWT + owner | events | Soft-delete event |
+| GET | `/events/series/{series_id}` | No | events | List events by series |
+| GET | `/events/{event_id}` | No | events | Get single event with tickets_sold |
+| POST | `/events/{event_id}/register` | JWT | events | Free RSVP (returns ticket_id) |
+| GET | `/events/{event_id}/registrations` | JWT + owner | events | List ticket holders |
+| GET | `/events/my-tickets` | JWT | events | List user's tickets with event+series info |
 | POST | `/checkout/create-session` | JWT | stripe | Stripe checkout session (customer from JWT) |
 | POST | `/stripe/webhook` | Stripe sig | stripe | Payment webhook |
 | POST | `/stripe/connect` | JWT | stripe | Create/resume Stripe Connect onboarding (user from JWT) |
