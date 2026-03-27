@@ -4,7 +4,7 @@
 TEST_USER_ID = "00000000-0000-0000-0000-000000000001"
 
 
-DISPLAY_FIELDS = dict(id=1, series_id=7, cover_url=None, template=None)
+DISPLAY_FIELDS = dict(id=1, series_id=7, cover_url=None, template=None, page_config=None)
 
 SERIES_FIELDS = dict(
     id=7, owner_id=TEST_USER_ID, title="Show", description="",
@@ -106,8 +106,41 @@ class TestUpdateSeriesDisplay:
 
     def test_get_display_includes_template(self, client, mock_db, ns):
         mock_db.series_display.get_by_series.return_value = ns(
-            id=1, series_id=7, cover_url=None, template="film"
+            id=1, series_id=7, cover_url=None, template="film", page_config=None
         )
         resp = client.get("/series/7/display")
         assert resp.status_code == 200
         assert resp.json()["template"] == "film"
+
+    def test_update_page_config(self, auth_client, mock_db, ns):
+        mock_db.series.get.return_value = ns(**SERIES_FIELDS)
+        mock_db.series_display.get_by_series.return_value = ns(**DISPLAY_FIELDS)
+        config = {"widgets": [{"type": "hero", "x": 0, "y": 0, "w": 12, "h": 6}]}
+        updated = {**DISPLAY_FIELDS, "page_config": config}
+        mock_db.series_display.update.return_value = ns(**updated)
+
+        resp = auth_client.put("/series/7/display", json={"page_config": config})
+        assert resp.status_code == 200
+        assert resp.json()["page_config"] == config
+
+    def test_update_page_config_does_not_affect_cover(self, auth_client, mock_db, ns):
+        """Updating page_config should not clear cover_url."""
+        mock_db.series.get.return_value = ns(**SERIES_FIELDS)
+        existing = {**DISPLAY_FIELDS, "cover_url": "https://example.com/cover.jpg"}
+        mock_db.series_display.get_by_series.return_value = ns(**existing)
+        config = {"widgets": []}
+        updated = {**existing, "page_config": config}
+        mock_db.series_display.update.return_value = ns(**updated)
+
+        resp = auth_client.put("/series/7/display", json={"page_config": config})
+        assert resp.status_code == 200
+        assert resp.json()["cover_url"] == "https://example.com/cover.jpg"
+
+    def test_get_display_includes_page_config(self, client, mock_db, ns):
+        config = {"widgets": [{"type": "episodes", "x": 0, "y": 0, "w": 6, "h": 8}]}
+        mock_db.series_display.get_by_series.return_value = ns(
+            id=1, series_id=7, cover_url=None, template=None, page_config=config
+        )
+        resp = client.get("/series/7/display")
+        assert resp.status_code == 200
+        assert resp.json()["page_config"] == config

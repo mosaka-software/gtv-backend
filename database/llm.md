@@ -11,8 +11,8 @@ Supabase PostgreSQL accessed via the `supabase` Python SDK. All database code li
 
 Migrations:
 - `migrations/001_full_schema.sql` — complete schema: all tables, indexes, functions, and storage policies. Run once on a fresh Supabase project.
-
-Future migrations should be numbered sequentially starting from `002_`.
+- `migrations/002_series_display_template.sql` — adds `template` text column to `series_display`
+- `migrations/003_page_config.sql` — adds `page_config` jsonb column to `series_display` for widget layout configuration
 
 ## Supabase Auth
 
@@ -51,7 +51,7 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | bunny_videos | id (bigint) | BunnyVideoRepository | Maps to Bunny CDN |
 | transactions | id (bigint) | TransactionsRepository | Stripe payment records |
 | user_access | id (bigint) | UserAccessRepository | Content access grants |
-| series_display | id (bigint) | SeriesDisplayRepository | Cover art URL per series |
+| series_display | id (bigint) | SeriesDisplayRepository | Cover art, template, and page widget layout config per series |
 | user_stripe_accounts | id (bigint) | UserStripeAccountRepository | Stripe Connect accounts |
 
 ## Adding a New Table

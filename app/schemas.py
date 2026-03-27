@@ -139,11 +139,13 @@ class SeriesDisplayResponse(BaseModel):
     series_id: int
     cover_url: Optional[str] = None
     template: Optional[str] = None
+    page_config: Optional[dict] = None
 
 
 class UpdateSeriesDisplayBody(BaseModel):
     cover_url: Optional[str] = None
     template: Optional[str] = None
+    page_config: Optional[dict] = None
 
 
 # ---------------------------------------------------------------------------
