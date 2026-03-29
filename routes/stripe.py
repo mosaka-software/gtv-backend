@@ -43,6 +43,8 @@ def create_checkout_session(
     price: int,
     currency: str,
     user_id: str = Depends(get_current_user),
+    success_url: str | None = None,
+    cancel_url: str | None = None,
 ):
     """Create a Stripe Checkout Session for purchasing content. Customer derived from JWT."""
     try:
@@ -64,8 +66,8 @@ def create_checkout_session(
                 }
             ],
             mode="payment",
-            success_url=f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
-            cancel_url=f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
+            success_url=success_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
+            cancel_url=cancel_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
             payment_intent_data={
                 "application_fee_amount": application_fee,
                 "metadata": {
@@ -183,15 +185,22 @@ def _handle_successful_payment(payment_intent: dict):
 
 
 @router.post("/stripe/connect", response_model=ConnectOnboardingResponse)
-def create_connected_account(user_id: str = Depends(get_current_user)):
+def create_connected_account(
+    user_id: str = Depends(get_current_user),
+    return_url: str | None = None,
+    refresh_url: str | None = None,
+):
     """Create a Stripe Express connected account and return the onboarding URL."""
     try:
+        _refresh = refresh_url or BASE_URL + f"/stripe/connect/refresh-redirect?user_id={user_id}"
+        _return = return_url or BASE_URL + f"/stripe/connect/return?user_id={user_id}"
+
         existing = db.user_stripe_accounts.get_by_user(user_id)
         if existing:
             account_link = stripe.AccountLink.create(
                 account=existing.stripe_account_id,
-                refresh_url=BASE_URL + f"/stripe/connect/refresh-redirect?user_id={user_id}",
-                return_url=BASE_URL + f"/stripe/connect/return?user_id={user_id}",
+                refresh_url=_refresh,
+                return_url=_return,
                 type="account_onboarding",
             )
             return ConnectOnboardingResponse(
@@ -215,8 +224,8 @@ def create_connected_account(user_id: str = Depends(get_current_user)):
 
         account_link = stripe.AccountLink.create(
             account=account.id,
-            refresh_url=BASE_URL + f"/stripe/connect/refresh-redirect?user_id={user_id}",
-            return_url=BASE_URL + f"/stripe/connect/return?user_id={user_id}",
+            refresh_url=_refresh,
+            return_url=_return,
             type="account_onboarding",
         )
 
@@ -235,7 +244,11 @@ def create_connected_account(user_id: str = Depends(get_current_user)):
 
 
 @router.post("/stripe/connect/refresh", response_model=ConnectRefreshResponse)
-def refresh_onboarding_link(user_id: str = Depends(get_current_user)):
+def refresh_onboarding_link(
+    user_id: str = Depends(get_current_user),
+    return_url: str | None = None,
+    refresh_url: str | None = None,
+):
     """Generate a new onboarding link for an existing connected account."""
     try:
         existing = db.user_stripe_accounts.get_by_user(user_id)
@@ -244,8 +257,8 @@ def refresh_onboarding_link(user_id: str = Depends(get_current_user)):
 
         account_link = stripe.AccountLink.create(
             account=existing.stripe_account_id,
-            refresh_url=BASE_URL + f"/stripe/connect/refresh-redirect?user_id={user_id}",
-            return_url=BASE_URL + f"/stripe/connect/return?user_id={user_id}",
+            refresh_url=refresh_url or BASE_URL + f"/stripe/connect/refresh-redirect?user_id={user_id}",
+            return_url=return_url or BASE_URL + f"/stripe/connect/return?user_id={user_id}",
             type="account_onboarding",
         )
 

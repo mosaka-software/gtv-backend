@@ -81,9 +81,9 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT â
 | POST | `/events/{event_id}/register` | JWT | events | Free RSVP (returns ticket_id) |
 | GET | `/events/{event_id}/registrations` | JWT + owner | events | List ticket holders |
 | GET | `/events/my-tickets` | JWT | events | List user's tickets with event+series info |
-| POST | `/checkout/create-session` | JWT | stripe | Stripe checkout session (customer from JWT) |
+| POST | `/checkout/create-session` | JWT | stripe | Stripe checkout session (customer from JWT). Optional `success_url`/`cancel_url` query params override redirect URLs |
 | POST | `/stripe/webhook` | Stripe sig | stripe | Payment webhook |
-| POST | `/stripe/connect` | JWT | stripe | Create/resume Stripe Connect onboarding (user from JWT) |
-| POST | `/stripe/connect/refresh` | JWT | stripe | Refresh onboarding link (user from JWT) |
+| POST | `/stripe/connect` | JWT | stripe | Create/resume Stripe Connect onboarding (user from JWT). Optional `return_url`/`refresh_url` query params override redirect URLs |
+| POST | `/stripe/connect/refresh` | JWT | stripe | Refresh onboarding link (user from JWT). Optional `return_url`/`refresh_url` query params override redirect URLs |
 | GET | `/stripe/connect/status` | JWT | stripe | Check connect account status (user from JWT) |
 | POST | `/stripe/connect/webhook` | Stripe sig | stripe | Connect account update webhook |
