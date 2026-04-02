@@ -52,6 +52,27 @@ class TestCreateSeries:
         })
         assert resp.status_code == 400
 
+    def test_create_series_with_cover_url(self, auth_client, mock_db, ns):
+        mock_db.series.get_by_slug.side_effect = IndexError("not found")
+        mock_db.series.create.return_value = ns(**SERIES_FIELDS)
+        resp = auth_client.post("/series", json={
+            "title": "My Show", "description": "A show", "slug": "my-show",
+            "cover_url": "https://example.com/cover.jpg",
+        })
+        assert resp.status_code == 201
+        mock_db.series_display.create.assert_called_once_with(
+            series_id=7, cover_url="https://example.com/cover.jpg",
+        )
+
+    def test_create_series_without_cover_url(self, auth_client, mock_db, ns):
+        mock_db.series.get_by_slug.side_effect = IndexError("not found")
+        mock_db.series.create.return_value = ns(**SERIES_FIELDS)
+        resp = auth_client.post("/series", json={
+            "title": "My Show", "description": "A show", "slug": "my-show",
+        })
+        assert resp.status_code == 201
+        mock_db.series_display.create.assert_not_called()
+
     def test_create_series_duplicate_slug(self, auth_client, mock_db, ns):
         mock_db.series.get_by_slug.return_value = ns(**SERIES_FIELDS)
         resp = auth_client.post("/series", json={

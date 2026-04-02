@@ -28,6 +28,10 @@ def create_series(body: CreateSeriesBody, user_id: str = Depends(get_current_use
         description=body.description,
         slug=body.slug,
     )
+
+    if body.cover_url:
+        db.series_display.create(series_id=series.id, cover_url=body.cover_url)
+
     return SeriesResponse(**vars(series))
 
 
