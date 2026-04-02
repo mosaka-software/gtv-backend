@@ -34,6 +34,7 @@ class CreateSeriesBody(BaseModel):
     description: str = ""
     slug: str
     status: str = "active"
+    cover_url: Optional[str] = None
 
 
 class UpdateSeriesBody(BaseModel):
