@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(/Users/macbrennan/opt/anaconda3/envs/guillotine/bin/python:*)",
+      "Bash(python:*)",
+      "Bash(where python:*)",
+      "Bash(pip show:*)",
+      "Bash(C:\\\\Users\\\\macbr\\\\anaconda3\\\\python.exe:*)",
+      "Bash(/c/Users/macbr/anaconda3/python.exe:*)",
+      "Bash(/c/Users/macbr/anaconda3/envs/tdd/python.exe:*)",
+      "Bash(/c/Users/macbr/anaconda3/Scripts/pytest.exe:*)",
+      "Read(//c/Users/macbr/anaconda3/envs//**)",
+      "Read(//c/Users/macbr/**)"
+    ]
+  }
+}
