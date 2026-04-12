@@ -185,6 +185,18 @@ class TestGetEpisodeStreamUrl:
         resp = auth_client.get("/episode/stream/10")
         assert resp.status_code == 403
 
+    def test_stream_url_owner_bypass(self, auth_client, mock_db, mock_bunny):
+        """Series owner can stream a paid episode without user_access."""
+        mock_db.episodes.get.return_value = _ns(**{**EPISODE_FIELDS, "price": 500})
+        mock_db.series.get.return_value = _ns(**SERIES_FIELDS)  # owner_id == TEST_USER_ID
+        mock_db.bunny_videos.get_by_episode.return_value = _ns(bunny_id="vid-abc")
+        mock_bunny.signed_stream_url.return_value = "https://example.com/stream.m3u8"
+
+        resp = auth_client.get("/episode/stream/10")
+        assert resp.status_code == 200
+        assert resp.json()["url"] == "https://example.com/stream.m3u8"
+        mock_db.user_access.has_access.assert_not_called()
+
     def test_stream_url_not_found(self, auth_client, mock_db, mock_bunny):
         mock_db.episodes.get.side_effect = IndexError("not found")
         resp = auth_client.get("/episode/stream/10")

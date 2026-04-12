@@ -145,8 +145,11 @@ def get_episode_stream_url(
     except IndexError:
         return JSONResponse({"error": "Episode not found"}, status_code=404)
 
-    if episode.price and not db.user_access.has_access(user_id, episode_id, "episode"):
-        return JSONResponse({"error": "Access denied"}, status_code=403)
+    if episode.price:
+        series = db.series.get(episode.series_id)
+        is_owner = series.owner_id == user_id
+        if not is_owner and not db.user_access.has_access(user_id, episode_id, "episode"):
+            return JSONResponse({"error": "Access denied"}, status_code=403)
 
     bunny_video = db.bunny_videos.get_by_episode(episode_id)
     if not bunny_video:
