@@ -282,7 +282,26 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
             errors=[],
         )
 
-    account = stripe.Account.retrieve(existing.stripe_account_id)
+    try:
+        account = stripe.Account.retrieve(existing.stripe_account_id)
+    except stripe.error.StripeError as e:
+        # Stripe API call failed — return cached DB values so the frontend
+        # doesn't see a 500 (which also strips CORS headers via the unhandled-exception path).
+        print(f"Stripe error fetching account {existing.stripe_account_id} for user {user_id}: {e}")
+        return ConnectStatusResponse(
+            connected=True,
+            stripe_account_id=existing.stripe_account_id,
+            onboarding_complete=getattr(existing, "onboarding_complete", False),
+            charges_enabled=getattr(existing, "charges_enabled", False),
+            capabilities=StripeCapabilities(),
+            pending_requirements=[],
+            errors=[str(e)],
+        )
+    except Exception as e:
+        print(f"ERROR in get_connect_status for user {user_id}: {e}")
+        print(traceback.format_exc())
+        return JSONResponse({"error": "Failed to retrieve Stripe account status"}, status_code=500)
+
     charges_enabled = account.get("charges_enabled", False)
     details_submitted = account.get("details_submitted", False)
 
