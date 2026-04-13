@@ -132,18 +132,31 @@ async def stripe_webhook(request: Request):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-def _handle_successful_payment(payment_intent: dict):
-    """Process a successful payment from a payment intent."""
-    metadata = payment_intent.get("metadata", {})
-    customer_id = metadata.get("customer_id")
-    creator_id = metadata.get("creator_id")
-    series_id = metadata.get("series_id")
-    content_id = metadata.get("content_id")
-    content_type = metadata.get("content_type", "episode")
+def _stripe_get(obj, key, default=None):
+    """Safely read a field from a Stripe SDK object or a plain dict."""
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    # Stripe SDK v5+ StripeObject: use [] which calls __getitem__
+    try:
+        return obj[key]
+    except (KeyError, IndexError):
+        return default
 
-    stripe_transaction_id = payment_intent.get("id")
-    amount = payment_intent.get("amount", 0)
-    currency = payment_intent.get("currency", "usd")
+
+def _handle_successful_payment(payment_intent):
+    """Process a successful payment from a payment intent."""
+    metadata = _stripe_get(payment_intent, "metadata", {})
+    customer_id = _stripe_get(metadata, "customer_id")
+    creator_id = _stripe_get(metadata, "creator_id")
+    series_id = _stripe_get(metadata, "series_id")
+    content_id = _stripe_get(metadata, "content_id")
+    content_type = _stripe_get(metadata, "content_type") or "episode"
+
+    stripe_transaction_id = _stripe_get(payment_intent, "id")
+    amount = _stripe_get(payment_intent, "amount") or 0
+    currency = _stripe_get(payment_intent, "currency") or "usd"
 
     existing = db.transactions.get_by_stripe_id(stripe_transaction_id)
     if existing:
@@ -302,8 +315,8 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
         print(traceback.format_exc())
         return JSONResponse({"error": "Failed to retrieve Stripe account status"}, status_code=500)
 
-    charges_enabled = account.get("charges_enabled", False)
-    details_submitted = account.get("details_submitted", False)
+    charges_enabled = _stripe_get(account, "charges_enabled") or False
+    details_submitted = _stripe_get(account, "details_submitted") or False
 
     db.user_stripe_accounts.update_status(
         stripe_account_id=existing.stripe_account_id,
@@ -311,8 +324,8 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
         charges_enabled=charges_enabled,
     )
 
-    capabilities = account.get("capabilities", {})
-    requirements = account.get("requirements", {})
+    capabilities = _stripe_get(account, "capabilities")
+    requirements = _stripe_get(account, "requirements")
 
     return ConnectStatusResponse(
         connected=True,
@@ -320,11 +333,11 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
         onboarding_complete=details_submitted,
         charges_enabled=charges_enabled,
         capabilities=StripeCapabilities(
-            card_payments=capabilities.get("card_payments", "inactive"),
-            transfers=capabilities.get("transfers", "inactive"),
+            card_payments=_stripe_get(capabilities, "card_payments") or "inactive",
+            transfers=_stripe_get(capabilities, "transfers") or "inactive",
         ),
-        pending_requirements=requirements.get("currently_due", []),
-        errors=requirements.get("errors", []),
+        pending_requirements=list(_stripe_get(requirements, "currently_due") or []),
+        errors=list(_stripe_get(requirements, "errors") or []),
     )
 
 
@@ -347,8 +360,8 @@ async def stripe_connect_webhook(request: Request):
     if event["type"] == "account.updated":
         account = event["data"]["object"]
         stripe_account_id = account["id"]
-        charges_enabled = account.get("charges_enabled", False)
-        details_submitted = account.get("details_submitted", False)
+        charges_enabled = _stripe_get(account, "charges_enabled") or False
+        details_submitted = _stripe_get(account, "details_submitted") or False
 
         db.user_stripe_accounts.update_status(
             stripe_account_id=stripe_account_id,
