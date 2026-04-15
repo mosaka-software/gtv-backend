@@ -95,6 +95,73 @@ def create_checkout_session(
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+@router.post("/checkout/create-guest-session", response_model=CheckoutSessionResponse)
+def create_guest_checkout_session(
+    creator_id: str,
+    series_id: int,
+    content_id: int,
+    content_type: str,
+    title: str,
+    price: int,
+    currency: str,
+    guest_id: str,
+    success_url: str | None = None,
+    cancel_url: str | None = None,
+):
+    """Create a Stripe Checkout Session for a guest buyer. No auth required.
+
+    guest_id must be a frontend-generated UUID prefixed with 'guest_'.
+    Stripe collects the buyer's email; the webhook resolves it to a Supabase user.
+    """
+    try:
+        stripe_account = db.user_stripe_accounts.get_by_user(creator_id)
+        if not stripe_account:
+            return JSONResponse({"error": "Creator has not connected Stripe"}, status_code=400)
+
+        application_fee = math.ceil(price * PLATFORM_FEE_PERCENT)
+
+        checkout_session = stripe.checkout.Session.create(
+            line_items=[
+                {
+                    "price_data": {
+                        "currency": currency,
+                        "product_data": {"name": title},
+                        "unit_amount": price,
+                    },
+                    "quantity": 1,
+                }
+            ],
+            mode="payment",
+            customer_creation="always",
+            success_url=success_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
+            cancel_url=cancel_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
+            payment_intent_data={
+                "application_fee_amount": application_fee,
+                "metadata": {
+                    "customer_id": guest_id,
+                    "creator_id": str(creator_id),
+                    "series_id": str(series_id),
+                    "content_id": str(content_id),
+                    "content_type": content_type,
+                },
+            },
+            stripe_account=stripe_account.stripe_account_id,
+        )
+
+        return CheckoutSessionResponse(
+            checkout_url=checkout_session.url,
+            session_id=checkout_session.id,
+        )
+
+    except stripe.error.StripeError as e:
+        print(f"Stripe error in create_guest_checkout_session: {e}")
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:
+        print(f"ERROR in create_guest_checkout_session: {e}")
+        print(traceback.format_exc())
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
 # ---------------------------------------------------------------------------
 # Payment Webhooks
 # ---------------------------------------------------------------------------
@@ -145,6 +212,53 @@ def _stripe_get(obj, key, default=None):
         return default
 
 
+def _resolve_guest_to_user_id(payment_intent, creator_id: str) -> str | None:
+    """Resolve a guest checkout to a real Supabase user ID.
+
+    Fetches the buyer's email from the Stripe checkout session, then finds or
+    creates a Supabase user and sends them an invite email.
+    """
+    payment_intent_id = _stripe_get(payment_intent, "id")
+
+    # Get the buyer's email from the checkout session
+    try:
+        stripe_account_record = db.user_stripe_accounts.get_by_user(creator_id)
+        stripe_account_id = stripe_account_record.stripe_account_id if stripe_account_record else None
+
+        list_kwargs = {"payment_intent": payment_intent_id, "limit": 1}
+        if stripe_account_id:
+            list_kwargs["stripe_account"] = stripe_account_id
+
+        sessions = stripe.checkout.Session.list(**list_kwargs)
+        if not sessions.data:
+            print(f"No checkout session found for payment_intent {payment_intent_id}")
+            return None
+
+        customer_details = _stripe_get(sessions.data[0], "customer_details")
+        email = _stripe_get(customer_details, "email") if customer_details else None
+        if not email:
+            print(f"No email in checkout session for payment_intent {payment_intent_id}")
+            return None
+    except stripe.error.StripeError as e:
+        print(f"Stripe error resolving guest for payment_intent {payment_intent_id}: {e}")
+        return None
+
+    # Find existing Supabase user or create and invite a new one
+    try:
+        response = db.client.auth.admin.get_user_by_email(email)
+        if response and response.user:
+            return str(response.user.id)
+    except Exception:
+        pass
+
+    try:
+        response = db.client.auth.admin.invite_user_by_email(email)
+        return str(response.user.id)
+    except Exception as e:
+        print(f"Error inviting guest user {email}: {e}")
+        return None
+
+
 def _handle_successful_payment(payment_intent):
     """Process a successful payment from a payment intent."""
     metadata = _stripe_get(payment_intent, "metadata", {})
@@ -153,6 +267,13 @@ def _handle_successful_payment(payment_intent):
     series_id = _stripe_get(metadata, "series_id")
     content_id = _stripe_get(metadata, "content_id")
     content_type = _stripe_get(metadata, "content_type") or "episode"
+
+    if customer_id and customer_id.startswith("guest_"):
+        resolved_id = _resolve_guest_to_user_id(payment_intent, creator_id)
+        if not resolved_id:
+            print(f"Could not resolve guest {customer_id} to a Supabase user — aborting payment record")
+            return
+        customer_id = resolved_id
 
     stripe_transaction_id = _stripe_get(payment_intent, "id")
     amount = _stripe_get(payment_intent, "amount") or 0
