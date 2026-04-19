@@ -30,6 +30,18 @@ _supabase_url = f"https://{_supabase_project_id}.supabase.co"
 _auth_client = create_client(_supabase_url, _supabase_key)
 
 
+def get_optional_user(request: Request) -> str | None:
+    """FastAPI dependency that extracts and verifies the JWT token.
+
+    Returns the user_id string on success, or None if not authenticated.
+    Use this for endpoints that are public but can use auth context if available.
+    """
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
+
 def get_current_user(request: Request) -> str:
     """FastAPI dependency that extracts and verifies the JWT token.
 

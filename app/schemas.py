@@ -344,3 +344,33 @@ class StreamUrlResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+
+
+# ---------------------------------------------------------------------------
+# Whitelist / Waitlist
+# ---------------------------------------------------------------------------
+
+
+class WhitelistCheckResponse(BaseModel):
+    whitelisted: bool
+
+
+class WhitelistEntryResponse(BaseModel):
+    id: int
+    email: str
+    user_id: Optional[str] = None
+    created_ts: int
+
+
+class AddToWhitelistBody(BaseModel):
+    email: str
+
+
+class WaitlistEntryResponse(BaseModel):
+    id: int
+    email: str
+    created_ts: int
+
+
+class JoinWaitlistBody(BaseModel):
+    email: str
