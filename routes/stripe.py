@@ -26,6 +26,7 @@ PLATFORM_FEE_PERCENT = float(os.environ.get("PLATFORM_FEE_PERCENT", "0.15"))
 
 _railway_domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN")
 BASE_URL = f"https://{_railway_domain}" if _railway_domain else "http://localhost:5001"
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +253,10 @@ def _resolve_guest_to_user_id(payment_intent, creator_id: str) -> str | None:
         pass
 
     try:
-        response = db.client.auth.admin.invite_user_by_email(email)
+        response = db.client.auth.admin.invite_user_by_email(
+            email,
+            options={"redirect_to": f"{FRONTEND_URL}/accept-invite"},
+        )
         return str(response.user.id)
     except Exception as e:
         print(f"Error inviting guest user {email}: {e}")
