@@ -13,7 +13,7 @@ from app.schemas import (
     EpisodeListItem,
     StreamUrlResponse,
 )
-from utils.jwt_auth import get_current_user
+from utils.jwt_auth import get_current_user, get_optional_user
 
 router = APIRouter(tags=["episodes"])
 
@@ -137,15 +137,21 @@ def get_episodes_by_series(
 @router.get("/episode/stream/{episode_id}", response_model=StreamUrlResponse)
 def get_episode_stream_url(
     episode_id: int,
-    user_id: str = Depends(get_current_user),
+    user_id: str | None = Depends(get_optional_user),
 ):
-    """Get the signed streaming URL for an episode."""
+    """Get the signed streaming URL for an episode.
+
+    Free episodes (price=0/null) are accessible without authentication.
+    Paid episodes require a valid JWT and purchase/ownership.
+    """
     try:
         episode = db.episodes.get(episode_id)
     except IndexError:
         return JSONResponse({"error": "Episode not found"}, status_code=404)
 
     if episode.price:
+        if not user_id:
+            return JSONResponse({"error": "Authentication required"}, status_code=401)
         series = db.series.get(episode.series_id)
         is_owner = series.owner_id == user_id
         if not is_owner and not db.user_access.has_access(user_id, episode_id, "episode"):

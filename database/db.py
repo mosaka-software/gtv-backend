@@ -723,6 +723,49 @@ class AnalyticsErrorsRepository(BaseRepository):
 # ---------------------------------------------------------------------------
 
 
+class CreatorWhitelistRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "creator_whitelist")
+
+    def is_whitelisted_by_user_id(self, user_id: str) -> bool:
+        result = self._table.select("id").eq("user_id", user_id).execute()
+        return len(result.data) > 0
+
+    def is_whitelisted_by_email(self, email: str) -> bool:
+        result = self._table.select("id").eq("email", email).execute()
+        return len(result.data) > 0
+
+    def set_user_id_for_email(self, email: str, user_id: str):
+        self._table.update({"user_id": user_id}).eq("email", email).execute()
+
+    def add(self, email: str, user_id: str | None = None):
+        fields = {"email": email}
+        if user_id:
+            fields["user_id"] = user_id
+        result = self._table.upsert(fields, on_conflict="email").execute()
+        return _row(result.data[0])
+
+    def remove_by_email(self, email: str):
+        self._table.delete().eq("email", email).execute()
+
+    def list_all(self):
+        result = self._table.select("*").order("created_ts", desc=True).execute()
+        return _rows(result.data)
+
+
+class FilmmakerWaitlistRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "filmmaker_waitlist")
+
+    def add(self, email: str):
+        result = self._table.upsert({"email": email}, on_conflict="email").execute()
+        return _row(result.data[0])
+
+    def list_all(self):
+        result = self._table.select("*").order("created_ts", desc=True).execute()
+        return _rows(result.data)
+
+
 class SupabaseDatabase:
     """Main database class. Instantiates Supabase client and all repositories."""
 
@@ -750,3 +793,5 @@ class SupabaseDatabase:
         self.user_stripe_accounts = UserStripeAccountRepository(self.client)
         self.analytics_events = AnalyticsEventsRepository(self.client)
         self.analytics_errors = AnalyticsErrorsRepository(self.client)
+        self.creator_whitelist = CreatorWhitelistRepository(self.client)
+        self.filmmaker_waitlist = FilmmakerWaitlistRepository(self.client)
