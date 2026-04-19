@@ -12,6 +12,7 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 - `videos.py` — Bunny CDN video upload (auth required)
 - `events.py` — Event CRUD, free RSVP, ticket holder listing, my-tickets (auth + ownership for writes)
 - `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks). Webhook branches on `content_type`: episode→user_access, event→event_registration
+- `analytics.py` — Event ingestion (no auth) + dashboard metrics (password-protected via `X-Dashboard-Password` header vs `DASHBOARD_PASSWORD` env var)
 
 ## Patterns
 
@@ -88,3 +89,8 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT �
 | POST | `/stripe/connect/refresh` | JWT | stripe | Refresh onboarding link (user from JWT). Optional `return_url`/`refresh_url` query params override redirect URLs |
 | GET | `/stripe/connect/status` | JWT | stripe | Check connect account status (user from JWT) |
 | POST | `/stripe/connect/webhook` | Stripe sig | stripe | Connect account update webhook |
+| POST | `/analytics/events` | No | analytics | Ingest behavioral event (fire-and-forget, always 201) |
+| POST | `/analytics/errors` | No | analytics | Ingest error event (fire-and-forget, always 201) |
+| GET | `/analytics/dashboard/users` | Dashboard PW | analytics | DAU/WAU/MAU, user growth, D1/D7/D30/M1 retention |
+| GET | `/analytics/dashboard/system` | Dashboard PW | analytics | Error counts, error rate, recent errors |
+| GET | `/analytics/dashboard/revenue` | Dashboard PW | analytics | MRR, ARR, ACV, customer count, monthly growth |
