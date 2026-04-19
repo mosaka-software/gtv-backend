@@ -553,6 +553,172 @@ class UserStripeAccountRepository(BaseRepository):
 
 
 # ---------------------------------------------------------------------------
+# Analytics
+# ---------------------------------------------------------------------------
+
+
+class AnalyticsEventsRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "analytics_events")
+
+    def log_event(self, event_type: str, user_id=None, session_id=None, properties=None):
+        fields = {
+            "event_type": event_type,
+            "properties": properties or {},
+        }
+        if user_id:
+            fields["user_id"] = user_id
+        if session_id:
+            fields["session_id"] = session_id
+        result = self._table.insert(fields).execute()
+        return _row(result.data[0])
+
+    def count_unique_users(self, since_ts: int) -> int:
+        """Count distinct authenticated users who had any event since since_ts."""
+        result = (
+            self._table.select("user_id")
+            .gte("created_ts", since_ts)
+            .not_.is_("user_id", "null")
+            .execute()
+        )
+        user_ids = {row["user_id"] for row in result.data}
+        return len(user_ids)
+
+    def count_events(self, since_ts: int, event_type: str = None) -> int:
+        """Count events since since_ts, optionally filtered by event_type."""
+        query = self._table.select("id", count="exact").gte("created_ts", since_ts)
+        if event_type:
+            query = query.eq("event_type", event_type)
+        result = query.execute()
+        return result.count or 0
+
+    def get_retention_pct(self, day_offset: int) -> float:
+        """
+        Bounded retention: % of users who had a user_signup event and then returned
+        with any event exactly `day_offset` days (±12h window) after their signup.
+        Returns a float 0-100 or None if no cohort data.
+        """
+        seconds_in_day = 86400
+        window = seconds_in_day // 2  # ±12h
+
+        # Get all signup events
+        signups = (
+            self._table.select("user_id, created_ts")
+            .eq("event_type", "user_signup")
+            .not_.is_("user_id", "null")
+            .execute()
+        )
+        if not signups.data:
+            return None
+
+        cohort_size = len(signups.data)
+        returned = 0
+
+        for signup in signups.data:
+            uid = signup["user_id"]
+            ts = signup["created_ts"]
+            target_start = ts + (day_offset * seconds_in_day) - window
+            target_end = ts + (day_offset * seconds_in_day) + window
+            check = (
+                self._table.select("id", count="exact")
+                .eq("user_id", uid)
+                .gte("created_ts", target_start)
+                .lte("created_ts", target_end)
+                .not_.eq("event_type", "user_signup")
+                .execute()
+            )
+            if check.count and check.count > 0:
+                returned += 1
+
+        return round((returned / cohort_size) * 100, 1) if cohort_size > 0 else None
+
+    def get_monthly_retention_pct(self) -> float:
+        """M1 retention: % of signup cohort from 2+ months ago who returned in month 2."""
+        seconds_in_month = 30 * 86400
+
+        signups = (
+            self._table.select("user_id, created_ts")
+            .eq("event_type", "user_signup")
+            .not_.is_("user_id", "null")
+            .execute()
+        )
+        if not signups.data:
+            return None
+
+        # Only consider users who signed up at least 30 days ago (so M1 window has closed)
+        import time
+        now = int(time.time())
+        cutoff = now - seconds_in_month
+        eligible = [s for s in signups.data if s["created_ts"] <= cutoff]
+        if not eligible:
+            return None
+
+        returned = 0
+        for signup in eligible:
+            uid = signup["user_id"]
+            ts = signup["created_ts"]
+            window_start = ts + seconds_in_month
+            window_end = ts + (2 * seconds_in_month)
+            check = (
+                self._table.select("id", count="exact")
+                .eq("user_id", uid)
+                .gte("created_ts", window_start)
+                .lte("created_ts", window_end)
+                .execute()
+            )
+            if check.count and check.count > 0:
+                returned += 1
+
+        return round((returned / len(eligible)) * 100, 1) if eligible else None
+
+    def count_total_users(self) -> int:
+        """Total distinct authenticated users ever seen."""
+        result = (
+            self._table.select("user_id")
+            .not_.is_("user_id", "null")
+            .execute()
+        )
+        return len({row["user_id"] for row in result.data})
+
+
+class AnalyticsErrorsRepository(BaseRepository):
+    def __init__(self, client):
+        super().__init__(client, "analytics_errors")
+
+    def log_error(self, error_type: str, error_message: str, stack_trace=None, endpoint=None, user_id=None, properties=None):
+        fields = {
+            "error_type": error_type,
+            "error_message": error_message,
+            "properties": properties or {},
+        }
+        if stack_trace:
+            fields["stack_trace"] = stack_trace
+        if endpoint:
+            fields["endpoint"] = endpoint
+        if user_id:
+            fields["user_id"] = user_id
+        result = self._table.insert(fields).execute()
+        return _row(result.data[0])
+
+    def count_errors(self, since_ts: int) -> int:
+        result = (
+            self._table.select("id", count="exact")
+            .gte("created_ts", since_ts)
+            .execute()
+        )
+        return result.count or 0
+
+    def list_recent(self, limit: int = 20):
+        result = (
+            self._table.select("id, error_type, error_message, endpoint, created_ts")
+            .order("created_ts", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return _rows(result.data)
+
+
+# ---------------------------------------------------------------------------
 # Database (aggregates all repositories)
 # ---------------------------------------------------------------------------
 
@@ -582,3 +748,5 @@ class SupabaseDatabase:
         self.user_access = UserAccessRepository(self.client)
         self.series_display = SeriesDisplayRepository(self.client)
         self.user_stripe_accounts = UserStripeAccountRepository(self.client)
+        self.analytics_events = AnalyticsEventsRepository(self.client)
+        self.analytics_errors = AnalyticsErrorsRepository(self.client)
