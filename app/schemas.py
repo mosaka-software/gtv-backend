@@ -273,6 +273,67 @@ class ConnectStatusResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Analytics
+# ---------------------------------------------------------------------------
+
+
+class TrackEventBody(BaseModel):
+    event_type: str
+    user_id: Optional[str] = None
+    session_id: Optional[str] = None
+    properties: dict = {}
+
+
+class TrackErrorBody(BaseModel):
+    error_type: str
+    error_message: str
+    stack_trace: Optional[str] = None
+    endpoint: Optional[str] = None
+    user_id: Optional[str] = None
+    properties: dict = {}
+
+
+class RecentError(BaseModel):
+    id: int
+    error_type: str
+    error_message: str
+    endpoint: Optional[str] = None
+    created_ts: int
+
+
+class UserMetricsResponse(BaseModel):
+    dau: int
+    wau: int
+    mau: int
+    total_users: int
+    monthly_growth_pct: Optional[float] = None
+    d1_retention_pct: Optional[float] = None
+    d7_retention_pct: Optional[float] = None
+    d30_retention_pct: Optional[float] = None
+    m1_retention_pct: Optional[float] = None
+
+
+class SystemMetricsResponse(BaseModel):
+    total_events_24h: int
+    total_errors_24h: int
+    total_errors_7d: int
+    error_rate_pct: float
+    recent_errors: list[RecentError] = []
+
+
+class RevenueMetricsResponse(BaseModel):
+    total_revenue_cents: int
+    total_transactions: int
+    total_customers: int
+    avg_contract_value_cents: int
+    mrr_cents: int
+    arr_cents: int
+    current_month_revenue_cents: int
+    prev_month_revenue_cents: int
+    monthly_growth_pct: Optional[float] = None
+
+
+# ---------------------------------------------------------------------------
 # Shared
 # ---------------------------------------------------------------------------
 

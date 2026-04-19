@@ -14,6 +14,7 @@ Migrations:
 - `migrations/002_series_display_template.sql` — adds `template` text column to `series_display`
 - `migrations/003_page_config.sql` — adds `page_config` jsonb column to `series_display` for widget layout configuration
 - `migrations/004_events.sql` — creates `events` and `event_registrations` tables for in-person event management and ticketing
+- `migrations/005_analytics.sql` — creates `analytics_events` and `analytics_errors` tables for behavioral event logging and system error tracking
 
 ## Supabase Auth
 
@@ -56,6 +57,8 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | events | id (bigint) | EventsRepository | In-person events linked to a series |
 | event_registrations | id (bigint) | EventRegistrationsRepository | Tickets / RSVPs with UUID ticket_id. UNIQUE(event_id, user_id) |
 | user_stripe_accounts | id (bigint) | UserStripeAccountRepository | Stripe Connect accounts |
+| analytics_events | id (bigint) | AnalyticsEventsRepository | Behavioral event log (page_view, episode_play, user_signup, etc.). user_id nullable for pre-auth events |
+| analytics_errors | id (bigint) | AnalyticsErrorsRepository | Client and server error log with optional stack_trace and endpoint |
 
 ## Adding a New Table
 
