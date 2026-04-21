@@ -17,6 +17,7 @@ from routes.series_display import router as series_display_router
 from routes.stripe import router as stripe_router
 from routes.analytics import router as analytics_router
 from routes.whitelist import router as whitelist_router
+from routes.webhooks import router as webhooks_router
 
 app = FastAPI()
 
@@ -53,3 +54,4 @@ app.include_router(videos_router)
 app.include_router(stripe_router)
 app.include_router(analytics_router)
 app.include_router(whitelist_router)
+app.include_router(webhooks_router)
