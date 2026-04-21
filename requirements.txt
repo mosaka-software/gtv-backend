@@ -10,3 +10,4 @@ requests
 stripe
 supabase
 PyJWT[crypto]
+resend
