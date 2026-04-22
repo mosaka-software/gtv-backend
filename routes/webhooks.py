@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import os
 
 from fastapi import APIRouter, HTTPException, Request
@@ -9,24 +12,52 @@ from utils.email import send_video_ready_email, send_video_failed_email
 router = APIRouter(tags=["webhooks"])
 
 _BUNNY_LIBRARY_ID = os.getenv("BUNNY_LIBRARY_ID")
-_WEBHOOK_SECRET = os.getenv("BUNNY_WEBHOOK_SECRET", "")
 
 # Bunny encoding status codes
 _STATUS_FINISHED = 3
+_STATUS_RESOLUTION_FINISHED = 4  # first resolution done = video is now playable
 _STATUS_FAILED = 5
 
 
-@router.post("/webhooks/bunny/{secret}")
-async def bunny_video_encoded(secret: str, request: Request):
-    """
-    Receives Bunny.net Stream encoding completion webhooks.
-    Configure in Bunny dashboard: Video Library → Webhooks → Notification URL
-    URL format: https://your-api.com/webhooks/bunny/{BUNNY_WEBHOOK_SECRET}
-    """
-    if not _WEBHOOK_SECRET or secret != _WEBHOOK_SECRET:
-        raise HTTPException(status_code=403, detail="Invalid webhook secret")
+def _verify_signature(raw_body: bytes, signature: str, version: str, algorithm: str) -> bool:
+    """Validate Bunny Stream webhook signature (v1 / hmac-sha256).
 
-    body = await request.json()
+    Signing secret is the library's Read-Only API key (BUNNY_READ_ONLY_API_KEY).
+    Uses constant-time comparison to prevent timing attacks.
+    """
+    read_only_key = os.getenv("BUNNY_READ_ONLY_API_KEY", "")
+    if not read_only_key:
+        print("[Webhook] BUNNY_READ_ONLY_API_KEY is not set — cannot verify signature")
+        return False
+    if version != "v1" or algorithm != "hmac-sha256":
+        return False
+    expected = hmac.new(
+        read_only_key.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature)
+
+
+@router.post("/webhooks/bunny")
+async def bunny_video_encoded(request: Request):
+    """
+    Receives Bunny.net Stream encoding webhooks.
+    Configure in Bunny dashboard: Stream → select library → Settings → Webhook URL
+    Set URL to: https://your-api.railway.app/webhooks/bunny
+    Signing secret = the library's Read-Only API key (BUNNY_READ_ONLY_API_KEY env var).
+    """
+    # Read raw body before any parsing — required for valid HMAC verification
+    raw_body = await request.body()
+
+    sig_version = request.headers.get("X-BunnyStream-Signature-Version", "")
+    sig_algorithm = request.headers.get("X-BunnyStream-Signature-Algorithm", "")
+    sig_header = request.headers.get("X-BunnyStream-Signature", "")
+
+    if not _verify_signature(raw_body, sig_header, sig_version, sig_algorithm):
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
+
+    body = json.loads(raw_body)
     library_id = body.get("VideoLibraryId")
     video_guid = body.get("VideoGuid")
     status_code = body.get("Status")
@@ -34,17 +65,23 @@ async def bunny_video_encoded(secret: str, request: Request):
     if str(library_id) != str(_BUNNY_LIBRARY_ID):
         raise HTTPException(status_code=400, detail="Library ID mismatch")
 
-    if status_code == _STATUS_FINISHED:
+    # Status 4 (Resolution Finished) = first playable moment — don't wait for full encode
+    # Status 3 (Finished) = full encode done, also mark ready if somehow missed status 4
+    if status_code in (_STATUS_FINISHED, _STATUS_RESOLUTION_FINISHED):
         processing_status = "ready"
     elif status_code == _STATUS_FAILED:
         processing_status = "failed"
     else:
-        # Intermediate statuses (queued, encoding in progress) — acknowledge and ignore
         return {"ok": True}
+
+    # Only notify on the first transition out of 'processing' (status 4 fires once per resolution)
+    bunny_video = db.bunny_videos.get_by_bunny_id(video_guid)
+    was_processing = bunny_video and getattr(bunny_video, "processing_status", "processing") == "processing"
 
     db.bunny_videos.update_by_bunny_id(video_guid, processing_status=processing_status)
 
-    _send_notification(video_guid, processing_status)
+    if was_processing:
+        _send_notification(video_guid, processing_status)
 
     return {"ok": True}
 
