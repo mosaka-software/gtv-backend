@@ -18,10 +18,41 @@ from pydantic import BaseModel
 class ProfileResponse(BaseModel):
     user_id: str
     username: Optional[str] = None
+    bio: Optional[str] = None
+    avatar_url: Optional[str] = None
+    social_links: dict = {}
+    profile_sections: list = [
+        {"type": "bio", "visible": True},
+        {"type": "work", "visible": True},
+        {"type": "links", "visible": True},
+    ]
+
+
+class PublicSeriesItem(BaseModel):
+    id: int
+    title: str
+    slug: Optional[str] = None
+    description: str
+    template: Optional[str] = None
+    cover_url: Optional[str] = None
+    status: str
+
+
+class PublicProfileResponse(BaseModel):
+    username: str
+    bio: Optional[str] = None
+    avatar_url: Optional[str] = None
+    social_links: dict = {}
+    profile_sections: list = []
+    series: list[PublicSeriesItem] = []
 
 
 class UpdateProfileBody(BaseModel):
     username: Optional[str] = None
+    bio: Optional[str] = None
+    avatar_url: Optional[str] = None
+    social_links: Optional[dict] = None
+    profile_sections: Optional[list] = None
 
 
 # ---------------------------------------------------------------------------
