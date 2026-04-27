@@ -17,7 +17,7 @@ ALTER TABLE profiles
     ADD COLUMN IF NOT EXISTS bio              text,
     ADD COLUMN IF NOT EXISTS avatar_url       text,
     ADD COLUMN IF NOT EXISTS social_links     jsonb NOT NULL DEFAULT '{}',
-    ADD COLUMN IF NOT EXISTS profile_sections jsonb NOT NULL DEFAULT '[{"type":"bio","visible":true},{"type":"work","visible":true},{"type":"links","visible":true}]';
+    ADD COLUMN IF NOT EXISTS profile_sections jsonb NOT NULL DEFAULT '[{"type":"bio","visible":true},{"type":"links","visible":true},{"type":"work","visible":true}]';
 
 -- Index for fast public profile lookup by username
 CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_username ON profiles (username)

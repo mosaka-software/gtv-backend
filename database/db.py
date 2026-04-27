@@ -135,7 +135,13 @@ class SeriesRepository(BaseRepository):
         return _rows(result.data)
 
     def list_by_owner(self, owner_id):
-        result = self._table.select("*").eq("owner_id", owner_id).neq("status", "deleted").execute()
+        result = (
+            self._table.select("*")
+            .eq("owner_id", owner_id)
+            .neq("status", "deleted")
+            .neq("status", "removed")
+            .execute()
+        )
         return _rows(result.data)
 
 
