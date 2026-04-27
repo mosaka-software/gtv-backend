@@ -23,8 +23,8 @@ class ProfileResponse(BaseModel):
     social_links: dict = {}
     profile_sections: list = [
         {"type": "bio", "visible": True},
-        {"type": "work", "visible": True},
         {"type": "links", "visible": True},
+        {"type": "work", "visible": True},
     ]
 
 
