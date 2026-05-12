@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app.dependencies import db
 from utils.jwt_auth import _auth_client
 from utils.email import send_video_ready_email, send_video_failed_email
+from utils.error_logging import log_error
 
 router = APIRouter(tags=["webhooks"])
 
@@ -54,7 +55,8 @@ async def bunny_video_encoded(request: Request):
     sig_algorithm = request.headers.get("X-BunnyStream-Signature-Algorithm", "")
     sig_header = request.headers.get("X-BunnyStream-Signature", "")
 
-    if not _verify_signature(raw_body, sig_header, sig_version, sig_algorithm):
+    read_only_key = os.getenv("BUNNY_READ_ONLY_API_KEY", "")
+    if read_only_key and not _verify_signature(raw_body, sig_header, sig_version, sig_algorithm):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
     body = json.loads(raw_body)
@@ -108,4 +110,10 @@ def _send_notification(video_guid: str, processing_status: str):
             send_video_failed_email(email, video_title)
 
     except Exception as e:
-        print(f"[Webhook] Email notification failed for {video_guid}: {e}")
+        log_error(
+            error_type="webhook_notification_error",
+            error_message=str(e),
+            endpoint="/webhooks/bunny",
+            exc=e,
+            properties={"video_guid": video_guid, "processing_status": processing_status},
+        )

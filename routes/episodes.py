@@ -14,6 +14,7 @@ from app.schemas import (
     StreamUrlResponse,
 )
 from utils.jwt_auth import get_current_user, get_optional_user
+from utils.error_logging import log_error
 
 router = APIRouter(tags=["episodes"])
 
@@ -54,8 +55,14 @@ def create_episode(body: CreateEpisodeBody, user_id: str = Depends(get_current_u
         db.bunny_videos.update_by_bunny_id(body.bunny_id, episode_id=episode.id)
         return Response(status_code=201)
     except Exception as e:
-        print(f"ERROR in create_episode: {e}")
-        print(traceback.format_exc())
+        log_error(
+            error_type="episode_create_error",
+            error_message=str(e),
+            endpoint="/episode",
+            user_id=user_id,
+            exc=e,
+            properties={"series_id": body.series_id, "title": body.title},
+        )
         return JSONResponse({"error": str(e)}, status_code=500)
 
 

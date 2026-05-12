@@ -716,7 +716,7 @@ class AnalyticsErrorsRepository(BaseRepository):
 
     def list_recent(self, limit: int = 20):
         result = (
-            self._table.select("id, error_type, error_message, endpoint, created_ts")
+            self._table.select("id, error_type, error_message, endpoint, user_id, created_ts")
             .order("created_ts", desc=True)
             .limit(limit)
             .execute()
