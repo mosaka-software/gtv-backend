@@ -82,10 +82,9 @@ class Bunny:
         directory_path = f"/{video_guid}/"
         expires = int(time.time()) + ttl_seconds
 
-        # Advanced token auth: SHA256(security_key + signed_path + expires + user_ip + sorted_params)
-        # For directory tokens with token_path, include it in sorted params
-        param_string = f"token_path={directory_path}"
-        hashable = f"{self.token_auth_key}{directory_path}{expires}{param_string}"
+        # Bunny path-based token: SHA256(security_key + directory_path + expires)
+        # token_path is a URL parameter telling Bunny the scope — NOT part of the hash
+        hashable = f"{self.token_auth_key}{directory_path}{expires}"
         token = hashlib.sha256(hashable.encode()).digest()
         token = base64.b64encode(token).decode()
         token = token.replace("+", "-").replace("/", "_").replace("=", "")
