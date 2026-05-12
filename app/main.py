@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import os
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,10 +47,15 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 
 # Middleware — CORSMiddleware must be outermost (added last)
+# allow_origins=["*"] + allow_credentials=True is forbidden by the CORS spec —
+# browsers reject it. Use explicit origins from ALLOWED_ORIGINS env var instead.
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
