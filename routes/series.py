@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from app.dependencies import db
 from app.schemas import CreateSeriesBody, UpdateSeriesBody, SeriesResponse
@@ -70,6 +70,22 @@ def update_series(series_id: int, body: UpdateSeriesBody, user_id: str = Depends
 
     updated = db.series.update(series_id, **fields)
     return SeriesResponse(**vars(updated))
+
+
+@router.delete("/series/{series_id}", status_code=204)
+def delete_series(series_id: int, user_id: str = Depends(get_current_user)):
+    """Soft-delete a series. Mangles the slug so a new project can reuse that name."""
+    try:
+        series = db.series.get(series_id)
+    except IndexError:
+        return JSONResponse({"error": "Series not found"}, status_code=404)
+
+    if series.owner_id != user_id:
+        return JSONResponse({"error": "Forbidden"}, status_code=403)
+
+    freed_slug = f"{series.slug}-deleted-{series_id}"
+    db.series.update(series_id, status="deleted", slug=freed_slug)
+    return Response(status_code=204)
 
 
 @router.get("/series/by-id/{series_id}", response_model=SeriesResponse)

@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from utils.logging_config import LoggingMiddleware
+from utils.error_logging import log_error
 from routes.health import router as health_router
 from routes.profiles import router as profiles_router
 from routes.series import router as series_router
@@ -31,6 +32,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             status_code=415,
         )
     return JSONResponse({"error": exc.errors()}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    log_error(
+        error_type="unhandled_exception",
+        error_message=str(exc),
+        endpoint=request.url.path,
+        exc=exc,
+    )
+    return JSONResponse({"error": "Internal server error"}, status_code=500)
 
 
 # Middleware — CORSMiddleware must be outermost (added last)

@@ -51,6 +51,23 @@ class Bunny:
             "VideoId": video_id,
         }
 
+    def get_video_status(self, video_id: str) -> int | None:
+        """Fetch the current processing status code from Bunny's API.
+
+        Returns the numeric status code, or None on error.
+        Bunny status codes: 0=Created, 1=Uploaded, 2=Processing, 3=Transcoding,
+        4=Finished, 5=ResolutionProcessing, 6=Failed.
+        """
+        if not self.library_id or not self.api_key:
+            return None
+        try:
+            url = f"https://video.bunnycdn.com/library/{self.library_id}/videos/{video_id}"
+            response = requests.get(url, headers={"AccessKey": self.api_key, "accept": "application/json"})
+            response.raise_for_status()
+            return response.json().get("status")
+        except Exception:
+            return None
+
     def signed_stream_url(self, video_guid: str, ttl_seconds: int = 3600) -> str:
         """Generate a signed streaming URL for a video using token authentication.
 

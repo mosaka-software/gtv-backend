@@ -1,5 +1,4 @@
 import time
-import traceback
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
