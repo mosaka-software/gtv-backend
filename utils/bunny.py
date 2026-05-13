@@ -69,27 +69,28 @@ class Bunny:
             return None
 
     def signed_stream_url(self, video_guid: str, ttl_seconds: int = 3600) -> str:
-        """Generate a signed streaming URL for a video using token authentication.
+        """Generate a signed streaming URL for a video.
 
-        Uses path-based token format for HLS so sub-playlists inherit the token.
-        Format: /bcdn_token=X&expires=Y&token_path=Z/path/to/file.m3u8
-        Uses SHA256 (Advanced token auth).
+        Uses path-based token format so hls.js sub-playlist requests inherit the token.
+        Falls back to a plain (unsigned) URL if BUNNY_TOKEN_AUTH_KEY is not configured.
         """
         import base64
         from urllib.parse import quote
 
-        # Sign the directory path so all files under it are accessible
+        plain_url = f"https://{self.pull_zone}.b-cdn.net/{video_guid}/playlist.m3u8"
+
+        if not self.token_auth_key:
+            print(f"[Bunny] BUNNY_TOKEN_AUTH_KEY not set — serving unsigned URL for {video_guid}")
+            return plain_url
+
         directory_path = f"/{video_guid}/"
         expires = int(time.time()) + ttl_seconds
 
-        # Bunny path-based token: SHA256(security_key + directory_path + expires)
-        # token_path is a URL parameter telling Bunny the scope — NOT part of the hash
+        # Bunny path-based token: SHA256(token_auth_key + directory_path + expires)
         hashable = f"{self.token_auth_key}{directory_path}{expires}"
-        token = hashlib.sha256(hashable.encode()).digest()
-        token = base64.b64encode(token).decode()
+        token_bytes = hashlib.sha256(hashable.encode()).digest()
+        token = base64.b64encode(token_bytes).decode()
         token = token.replace("+", "-").replace("/", "_").replace("=", "")
 
-        # Path-based token format - token is in the URL path, not query string
-        # This ensures HLS sub-requests (360p/video.m3u8, segments) inherit the token
         token_path_encoded = quote(directory_path, safe="")
         return f"https://{self.pull_zone}.b-cdn.net/bcdn_token={token}&expires={expires}&token_path={token_path_encoded}{directory_path}playlist.m3u8"
