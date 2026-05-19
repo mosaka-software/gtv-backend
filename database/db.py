@@ -763,8 +763,11 @@ class FilmmakerWaitlistRepository(BaseRepository):
     def __init__(self, client):
         super().__init__(client, "filmmaker_waitlist")
 
-    def add(self, email: str):
-        result = self._table.upsert({"email": email}, on_conflict="email").execute()
+    def add(self, email: str, variant: str | None = None):
+        payload = {"email": email}
+        if variant is not None:
+            payload["variant"] = variant
+        result = self._table.upsert(payload, on_conflict="email").execute()
         return _row(result.data[0])
 
     def list_all(self):

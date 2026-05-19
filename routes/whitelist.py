@@ -31,7 +31,7 @@ def _verify_dashboard_password(request: Request) -> bool:
 def join_waitlist(body: JoinWaitlistBody):
     """Add an email to the filmmaker waitlist. No auth required."""
     try:
-        db.filmmaker_waitlist.add(body.email.lower().strip())
+        db.filmmaker_waitlist.add(body.email.lower().strip(), body.variant)
         return {"success": True}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
