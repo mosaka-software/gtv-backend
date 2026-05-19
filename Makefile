@@ -1,7 +1,7 @@
 .PHONY: serve deploy test
 
 serve:
-	uvicorn app.main:app --host 0.0.0.0 --port 5001 --reload
+	python3.10 -m uvicorn app.main:app --host 0.0.0.0 --port 5001 --reload
 
 deploy:
 	railway up --detach
