@@ -401,7 +401,9 @@ class WaitlistEntryResponse(BaseModel):
     id: int
     email: str
     created_ts: int
+    variant: str | None = None
 
 
 class JoinWaitlistBody(BaseModel):
     email: str
+    variant: str | None = None
