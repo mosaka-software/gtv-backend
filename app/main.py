@@ -1,12 +1,14 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import os
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from utils.logging_config import LoggingMiddleware
+from utils.error_logging import log_error
 from routes.health import router as health_router
 from routes.profiles import router as profiles_router
 from routes.series import router as series_router
@@ -33,11 +35,27 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return JSONResponse({"error": exc.errors()}, status_code=422)
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    log_error(
+        error_type="unhandled_exception",
+        error_message=str(exc),
+        endpoint=request.url.path,
+        exc=exc,
+    )
+    return JSONResponse({"error": "Internal server error"}, status_code=500)
+
+
 # Middleware — CORSMiddleware must be outermost (added last)
+# allow_origins=["*"] + allow_credentials=True is forbidden by the CORS spec —
+# browsers reject it. Use explicit origins from ALLOWED_ORIGINS env var instead.
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(LoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

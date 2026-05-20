@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.dependencies import db
 from utils.jwt_auth import get_current_user
+from utils.error_logging import log_error
 from app.schemas import (
     CheckoutSessionResponse,
     ConnectOnboardingResponse,
@@ -88,11 +89,10 @@ def create_checkout_session(
         )
 
     except stripe.error.StripeError as e:
-        print(f"Stripe error in create_checkout_session: {e}")
+        log_error("stripe_error", str(e), endpoint="/checkout/create-session", user_id=user_id, exc=e)
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
-        print(f"ERROR in create_checkout_session: {e}")
-        print(traceback.format_exc())
+        log_error("checkout_error", str(e), endpoint="/checkout/create-session", user_id=user_id, exc=e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
@@ -155,11 +155,10 @@ def create_guest_checkout_session(
         )
 
     except stripe.error.StripeError as e:
-        print(f"Stripe error in create_guest_checkout_session: {e}")
+        log_error("stripe_error", str(e), endpoint="/checkout/create-guest-session", exc=e)
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
-        print(f"ERROR in create_guest_checkout_session: {e}")
-        print(traceback.format_exc())
+        log_error("checkout_error", str(e), endpoint="/checkout/create-guest-session", exc=e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
@@ -195,8 +194,7 @@ async def stripe_webhook(request: Request):
         return JSONResponse({"status": "success"})
 
     except Exception as e:
-        print(f"ERROR in stripe_webhook: {e}")
-        print(traceback.format_exc())
+        log_error("stripe_webhook_error", str(e), endpoint="/stripe/webhook", exc=e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
@@ -373,11 +371,10 @@ def create_connected_account(
         )
 
     except stripe.error.StripeError as e:
-        print(f"Stripe error in create_connected_account: {e}")
+        log_error("stripe_error", str(e), endpoint="/stripe/connect", user_id=user_id, exc=e)
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
-        print(f"ERROR in create_connected_account: {e}")
-        print(traceback.format_exc())
+        log_error("stripe_connect_error", str(e), endpoint="/stripe/connect", user_id=user_id, exc=e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
@@ -425,7 +422,7 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
     except stripe.error.StripeError as e:
         # Stripe API call failed — return cached DB values so the frontend
         # doesn't see a 500 (which also strips CORS headers via the unhandled-exception path).
-        print(f"Stripe error fetching account {existing.stripe_account_id} for user {user_id}: {e}")
+        log_error("stripe_error", str(e), endpoint="/stripe/connect/status", user_id=user_id, exc=e)
         return ConnectStatusResponse(
             connected=True,
             stripe_account_id=existing.stripe_account_id,
@@ -436,8 +433,7 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
             errors=[str(e)],
         )
     except Exception as e:
-        print(f"ERROR in get_connect_status for user {user_id}: {e}")
-        print(traceback.format_exc())
+        log_error("stripe_connect_error", str(e), endpoint="/stripe/connect/status", user_id=user_id, exc=e)
         return JSONResponse({"error": "Failed to retrieve Stripe account status"}, status_code=500)
 
     charges_enabled = _stripe_get(account, "charges_enabled") or False
