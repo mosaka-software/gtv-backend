@@ -222,9 +222,10 @@ class EpisodeRepository(BaseRepository):
                     fundraise_blocked = True
                     ep.fundraise_start = cumulative
                     ep.fundraise_end = threshold
+                    raised = max(0, min(amount, series_total - cumulative))
+                    ep.fundraise_raised = raised
                     if amount > 0:
-                        progress = (series_total - cumulative) / amount
-                        ep.fundraise_progress = max(0.0, min(1.0, progress))
+                        ep.fundraise_progress = max(0.0, min(1.0, raised / amount))
                     else:
                         ep.fundraise_progress = 1.0
             else:
@@ -377,6 +378,10 @@ class EventRegistrationsRepository(BaseRepository):
         return result.count or 0
 
     def create_registration(self, event_id, user_id, price_paid, currency, transaction_id=None):
+        """Idempotent: returns the existing active registration if (event_id, user_id) is already registered."""
+        existing = self.get_by_event_and_user(event_id, user_id)
+        if existing and getattr(existing, "status", "active") == "active":
+            return existing
         fields = {
             "event_id": event_id,
             "user_id": user_id,
@@ -406,9 +411,21 @@ class BunnyVideoRepository(BaseRepository):
         return _row(result.data[0]) if result.data else None
 
     def update_by_bunny_id(self, bunny_id, **fields):
+        """Update a bunny_videos row by bunny_id. Returns the updated row, or
+        None if no match. The caller should treat None as a programming error
+        (the bunny_videos row should always be created via /videos/create-upload
+        before being referenced by an episode)."""
         video = self.get_by_bunny_id(bunny_id)
-        if video:
-            self._table.update(fields).eq("id", video.id).execute()
+        if not video:
+            logger.warning(
+                "update_by_bunny_id: no bunny_videos row matches bunny_id=%s "
+                "(fields=%s) — episode will be orphaned from its video",
+                bunny_id,
+                fields,
+            )
+            return None
+        self._table.update(fields).eq("id", video.id).execute()
+        return video
 
     def clear_episode(self, episode_id):
         video = self.get_by_episode(episode_id)

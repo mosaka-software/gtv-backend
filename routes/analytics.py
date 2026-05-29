@@ -20,6 +20,7 @@ from app.schemas import (
     UserMetricsResponse,
     SystemMetricsResponse,
     RevenueMetricsResponse,
+    FunnelMetricsResponse,
     RecentError,
 )
 
@@ -218,4 +219,52 @@ def get_revenue_metrics(request: Request):
         current_month_revenue_cents=current_month_revenue,
         prev_month_revenue_cents=prev_month_revenue,
         monthly_growth_pct=monthly_growth_pct,
+    )
+
+
+# Event types the funnel dashboard surfaces. Adding a new one? Also add a field
+# to FunnelMetricsResponse in app/schemas.py and to the funnel tab on the frontend.
+_FUNNEL_EVENT_TYPES = [
+    "signup_started",
+    "signup_completed",
+    "series_created",
+    "episode_upload_started",
+    "episode_upload_succeeded",
+    "episode_published",
+    "series_page_viewed",
+    "episode_page_viewed",
+    "episode_stream_started",
+    "fundraise_progress_viewed",
+    "checkout_started",
+    "checkout_redirected",
+    "payment_completed",
+]
+
+
+@router.get("/analytics/dashboard/funnels", response_model=FunnelMetricsResponse)
+def get_funnel_metrics(request: Request, window_seconds: int = _SECONDS_IN_DAY):
+    """Per-event counts over a rolling window (default 24h).
+
+    Used by the dashboard to show signup→activation, upload→publish, and
+    checkout→payment funnels. Counts come from analytics_events.event_type;
+    no joins required.
+    """
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+
+    # Sanity-clamp the window so a typo'd query string can't ask for years
+    # of data and DOS the dashboard query.
+    window_seconds = max(60, min(window_seconds, 90 * _SECONDS_IN_DAY))
+    now = int(time.time())
+    window_start = now - window_seconds
+
+    counts = {
+        event_type: db.analytics_events.count_events(window_start, event_type)
+        for event_type in _FUNNEL_EVENT_TYPES
+    }
+
+    return FunnelMetricsResponse(
+        window_start_ts=window_start,
+        window_seconds=window_seconds,
+        **counts,
     )
