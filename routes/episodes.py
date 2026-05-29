@@ -39,6 +39,16 @@ def create_episode(body: CreateEpisodeBody, user_id: str = Depends(get_current_u
                 status_code=400,
             )
 
+        # Verify the bunny_videos row exists BEFORE creating the episode. A
+        # stale or invalid bunny_id would otherwise produce an episode that can
+        # never resolve a stream URL (the linking update is a silent no-op).
+        bunny_video = db.bunny_videos.get_by_bunny_id(body.bunny_id)
+        if not bunny_video:
+            return JSONResponse(
+                {"error": f"Unknown bunny_id {body.bunny_id} — upload the video first"},
+                status_code=400,
+            )
+
         episode = db.episodes.create_with_release(
             release_type=body.release_type,
             release_kwargs=body.release_params,

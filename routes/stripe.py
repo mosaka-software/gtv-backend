@@ -1,6 +1,5 @@
 import math
 import os
-import traceback
 
 import stripe
 from fastapi import APIRouter, Depends, Request
@@ -29,6 +28,24 @@ _railway_domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN")
 BASE_URL = f"https://{_railway_domain}" if _railway_domain else "http://localhost:5001"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
+# Minimum cents we always leave with the creator. Stripe rejects an
+# application_fee that meets or exceeds the charge, so for tiny prices the
+# percentage-based fee gets clamped down. With a $0.50 floor a creator earns
+# at least 50¢ on any successful charge.
+MIN_CREATOR_PAYOUT_CENTS = 50
+
+
+def _application_fee_cents(price: int) -> int:
+    """Platform fee in cents, clamped so it never approaches the charge amount.
+
+    `math.ceil` of a tiny price * 15% can equal or exceed the price itself
+    (e.g. a $0.01 test charge yields a $1.00 fee), which Stripe rejects.
+    Clamp at `price - MIN_CREATOR_PAYOUT_CENTS` and never go negative.
+    """
+    raw = math.ceil(price * PLATFORM_FEE_PERCENT)
+    ceiling = max(0, price - MIN_CREATOR_PAYOUT_CENTS)
+    return max(0, min(raw, ceiling))
+
 
 # ---------------------------------------------------------------------------
 # Checkout
@@ -54,7 +71,7 @@ def create_checkout_session(
         if not stripe_account:
             return JSONResponse({"error": "Creator has not connected Stripe"}, status_code=400)
 
-        application_fee = math.ceil(price * PLATFORM_FEE_PERCENT)
+        application_fee = _application_fee_cents(price)
 
         checkout_session = stripe.checkout.Session.create(
             line_items=[
@@ -88,7 +105,7 @@ def create_checkout_session(
             session_id=checkout_session.id,
         )
 
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_error("stripe_error", str(e), endpoint="/checkout/create-session", user_id=user_id, exc=e)
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
@@ -119,7 +136,7 @@ def create_guest_checkout_session(
         if not stripe_account:
             return JSONResponse({"error": "Creator has not connected Stripe"}, status_code=400)
 
-        application_fee = math.ceil(price * PLATFORM_FEE_PERCENT)
+        application_fee = _application_fee_cents(price)
 
         checkout_session = stripe.checkout.Session.create(
             line_items=[
@@ -154,7 +171,7 @@ def create_guest_checkout_session(
             session_id=checkout_session.id,
         )
 
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_error("stripe_error", str(e), endpoint="/checkout/create-guest-session", exc=e)
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
@@ -180,7 +197,7 @@ async def stripe_webhook(request: Request):
         event = stripe.Webhook.construct_event(payload, sig_header, STRIPE_PAYMENT_WEBHOOK_SECRET)
     except ValueError:
         return JSONResponse({"error": "Invalid payload"}, status_code=400)
-    except stripe.error.SignatureVerificationError:
+    except stripe.SignatureVerificationError:
         return JSONResponse({"error": "Invalid signature"}, status_code=400)
 
     try:
@@ -238,26 +255,36 @@ def _resolve_guest_to_user_id(payment_intent, creator_id: str) -> str | None:
         if not email:
             print(f"No email in checkout session for payment_intent {payment_intent_id}")
             return None
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         print(f"Stripe error resolving guest for payment_intent {payment_intent_id}: {e}")
         return None
 
-    # Find existing Supabase user or create and invite a new one
-    try:
-        response = db.client.auth.admin.get_user_by_email(email)
-        if response and response.user:
-            return str(response.user.id)
-    except Exception:
-        pass
-
+    # Security: never grant access to a pre-existing account just because the
+    # email matches — a typo at checkout would gift content to a stranger. The
+    # only way access is granted is via the invite/magic-link email: the buyer
+    # has to prove they control the inbox by clicking through.
+    #
+    # If Supabase returns an existing user.id from invite_user_by_email (its
+    # standard behaviour when the email is already registered), that's still OK
+    # because the user has to click the magic link before access is usable in
+    # any practical sense — and the access row is keyed to the verified user.
     try:
         response = db.client.auth.admin.invite_user_by_email(
             email,
             options={"redirect_to": f"{FRONTEND_URL}/accept-invite"},
         )
-        return str(response.user.id)
+        if response and response.user:
+            return str(response.user.id)
+        print(f"invite_user_by_email returned no user for {email}")
+        return None
     except Exception as e:
-        print(f"Error inviting guest user {email}: {e}")
+        # Do NOT fall back to a get-user-by-email lookup here. That path would
+        # silently grant access to whatever account happens to own this email,
+        # which is exactly the typo-fraud vector we're closing.
+        print(
+            f"Error inviting guest user {email} (aborting access grant to "
+            f"avoid typo fraud): {e}"
+        )
         return None
 
 
@@ -281,28 +308,32 @@ def _handle_successful_payment(payment_intent):
     amount = _stripe_get(payment_intent, "amount") or 0
     currency = _stripe_get(payment_intent, "currency") or "usd"
 
-    existing = db.transactions.get_by_stripe_id(stripe_transaction_id)
-    if existing:
-        return
+    # Idempotency without dropping access: both the transaction record AND the
+    # access grant must already exist before we early-return. If a previous run
+    # crashed between them, a Stripe retry should backfill the missing half.
+    existing_transaction = db.transactions.get_by_stripe_id(stripe_transaction_id)
+    if existing_transaction:
+        if content_type == "event":
+            registration = db.event_registrations.get_by_event_and_user(
+                int(content_id), customer_id
+            )
+            if registration and getattr(registration, "status", "active") == "active":
+                return
+        else:
+            if db.user_access.has_access(customer_id, content_id, content_type):
+                return
+        print(
+            f"Re-granting access for transaction {stripe_transaction_id}: previous run did not complete"
+        )
 
-    transaction = db.transactions.create(
-        stripe_transaction_id=stripe_transaction_id,
-        customer_id=customer_id,
-        creator_id=creator_id,
-        series_id=series_id,
-        content_id=content_id,
-        content_type=content_type,
-        price=amount,
-        currency=currency,
-    )
-
+    # Grant access FIRST. Both grant_access and create_registration are now
+    # idempotent (no-op if the row already exists), so retries are safe.
     if content_type == "event":
         db.event_registrations.create_registration(
             event_id=int(content_id),
             user_id=customer_id,
             price_paid=amount,
             currency=currency,
-            transaction_id=transaction.id,
         )
     else:
         db.user_access.grant_access(
@@ -311,6 +342,30 @@ def _handle_successful_payment(payment_intent):
             content_id=content_id,
             content_type=content_type,
         )
+
+    # Record the transaction last. If a prior attempt crashed before this point,
+    # a Stripe retry re-runs both halves and the idempotency check above lets
+    # the access grant skip cleanly.
+    if not existing_transaction:
+        transaction = db.transactions.create(
+            stripe_transaction_id=stripe_transaction_id,
+            customer_id=customer_id,
+            creator_id=creator_id,
+            series_id=series_id,
+            content_id=content_id,
+            content_type=content_type,
+            price=amount,
+            currency=currency,
+        )
+        # Backfill transaction_id on the event registration once we have it
+        if content_type == "event":
+            registration = db.event_registrations.get_by_event_and_user(
+                int(content_id), customer_id
+            )
+            if registration and getattr(registration, "transaction_id", None) is None:
+                db.event_registrations.update(
+                    registration.id, transaction_id=transaction.id
+                )
 
     print(f"Payment successful: user {customer_id} — {content_type} {content_id}")
 
@@ -370,7 +425,7 @@ def create_connected_account(
             stripe_account_id=account.id,
         )
 
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         log_error("stripe_error", str(e), endpoint="/stripe/connect", user_id=user_id, exc=e)
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
@@ -399,7 +454,7 @@ def refresh_onboarding_link(
 
         return ConnectRefreshResponse(onboarding_url=account_link.url)
 
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
 
@@ -419,7 +474,7 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
 
     try:
         account = stripe.Account.retrieve(existing.stripe_account_id)
-    except stripe.error.StripeError as e:
+    except stripe.StripeError as e:
         # Stripe API call failed — return cached DB values so the frontend
         # doesn't see a 500 (which also strips CORS headers via the unhandled-exception path).
         log_error("stripe_error", str(e), endpoint="/stripe/connect/status", user_id=user_id, exc=e)
@@ -437,11 +492,15 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
         return JSONResponse({"error": "Failed to retrieve Stripe account status"}, status_code=500)
 
     charges_enabled = _stripe_get(account, "charges_enabled") or False
-    details_submitted = _stripe_get(account, "details_submitted") or False
+    # `onboarding_complete` is what the UI uses to say "you can receive payments."
+    # Stripe's `details_submitted` only means the form was filled — verification
+    # (identity, banking) may still be in flight, which is when `charges_enabled`
+    # is false. Use `charges_enabled` as the source of truth.
+    onboarding_complete = charges_enabled
 
     db.user_stripe_accounts.update_status(
         stripe_account_id=existing.stripe_account_id,
-        onboarding_complete=details_submitted,
+        onboarding_complete=onboarding_complete,
         charges_enabled=charges_enabled,
     )
 
@@ -451,7 +510,7 @@ def get_connect_status(user_id: str = Depends(get_current_user)):
     return ConnectStatusResponse(
         connected=True,
         stripe_account_id=existing.stripe_account_id,
-        onboarding_complete=details_submitted,
+        onboarding_complete=onboarding_complete,
         charges_enabled=charges_enabled,
         capabilities=StripeCapabilities(
             card_payments=_stripe_get(capabilities, "card_payments") or "inactive",
@@ -475,7 +534,7 @@ async def stripe_connect_webhook(request: Request):
         event = stripe.Webhook.construct_event(payload, sig_header, STRIPE_CONNECT_WEBHOOK_SECRET)
     except ValueError:
         return JSONResponse({"error": "Invalid payload"}, status_code=400)
-    except stripe.error.SignatureVerificationError:
+    except stripe.SignatureVerificationError:
         return JSONResponse({"error": "Invalid signature"}, status_code=400)
 
     if event["type"] == "account.updated":
@@ -484,9 +543,11 @@ async def stripe_connect_webhook(request: Request):
         charges_enabled = _stripe_get(account, "charges_enabled") or False
         details_submitted = _stripe_get(account, "details_submitted") or False
 
+        # See /stripe/connect/status: use charges_enabled (not details_submitted)
+        # as the source of truth for onboarding_complete.
         db.user_stripe_accounts.update_status(
             stripe_account_id=stripe_account_id,
-            onboarding_complete=details_submitted,
+            onboarding_complete=charges_enabled,
             charges_enabled=charges_enabled,
         )
 
