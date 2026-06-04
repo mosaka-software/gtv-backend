@@ -69,6 +69,19 @@ def refresh_video_credentials(bunny_id: str, user_id: str = Depends(get_current_
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+# FIXME(frontend-flag 2026-06): Premature "ready" causes a broken player.
+# The web UI flips its Play button on as soon as this endpoint returns "ready",
+# but users report the stream 404s/stalls for a few minutes after Play appears,
+# then works on a later refresh. Root cause is here: code 3 is "Transcoding"
+# (still in progress — see utils/bunny.py:58-59), NOT done, yet it's in the
+# READY set. Bunny finishes transcoding (and only later makes the HLS playlist
+# fully servable) around code 4 = "Finished". Treating 3 as ready surfaces a
+# playable-looking UI before the manifest exists.
+#   Recommended fix: mark ready only on code 4 (and ideally confirm the playlist
+#   is reachable / encodeProgress == 100 before flipping). Also reconcile the
+#   FAILED set: utils/bunny.py documents 5 = "ResolutionProcessing" (a non-fatal
+#   in-progress state), so {5, 6} may be mislabeling an in-progress video as
+#   failed. Verify the real Bunny status enum for this library before changing.
 _BUNNY_READY_CODES = {3, 4}   # Transcoding done / first resolution done
 _BUNNY_FAILED_CODES = {5, 6}  # ResolutionProcessing failed / Error
 
