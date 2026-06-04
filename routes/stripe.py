@@ -1,3 +1,4 @@
+import datetime as _dt
 import math
 import os
 
@@ -8,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app.dependencies import db
 from utils.jwt_auth import get_current_user
 from utils.error_logging import log_error
+from utils.slack import post_to_slack
 from app.schemas import (
     CheckoutSessionResponse,
     ConnectOnboardingResponse,
@@ -22,29 +24,41 @@ router = APIRouter(tags=["stripe"])
 stripe.api_key = os.environ.get("STRIPE_SECRET_KEY")
 STRIPE_PAYMENT_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET")
 STRIPE_CONNECT_WEBHOOK_SECRET = os.environ.get("STRIPE_CONNECT_WEBHOOK_SECRET")
-PLATFORM_FEE_PERCENT = float(os.environ.get("PLATFORM_FEE_PERCENT", "0.15"))
+SLACK_DISPUTES_WEBHOOK_URL = os.environ.get("SLACK_DISPUTES_WEBHOOK_URL")
 
 _railway_domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN")
 BASE_URL = f"https://{_railway_domain}" if _railway_domain else "http://localhost:5001"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 
-# Minimum cents we always leave with the creator. Stripe rejects an
-# application_fee that meets or exceeds the charge, so for tiny prices the
-# percentage-based fee gets clamped down. With a $0.50 floor a creator earns
-# at least 50¢ on any successful charge.
-MIN_CREATOR_PAYOUT_CENTS = 50
+# Stripe US standard pricing per successful card charge. Used to compute the
+# patron's processing-fee surcharge so the creator nets exactly their listed
+# price. International cards and non-card payment methods have different rates;
+# the platform absorbs that small variance for now.
+_STRIPE_FEE_PERCENT = 0.029
+_STRIPE_FEE_FIXED_CENTS = 30
 
 
-def _application_fee_cents(price: int) -> int:
-    """Platform fee in cents, clamped so it never approaches the charge amount.
+def _processing_fee_surcharge_cents(price: int) -> int:
+    """Surcharge added on top of the creator's price to cover Stripe's
+    processing fee, leaving Dory and the creator both whole.
 
-    `math.ceil` of a tiny price * 15% can equal or exceed the price itself
-    (e.g. a $0.01 test charge yields a $1.00 fee), which Stripe rejects.
-    Clamp at `price - MIN_CREATOR_PAYOUT_CENTS` and never go negative.
+    Math: customer is charged ``price + surcharge``. Stripe deducts a fee of
+    ``(price + surcharge) * 2.9% + $0.30`` from the platform balance. We set
+    ``application_fee_amount = surcharge`` so the same amount returns to the
+    platform balance. For the platform to net zero, ``surcharge`` must equal
+    the Stripe fee on the total charge, which solves to::
+
+        surcharge = (price * 2.9% + $0.30) / (1 - 2.9%)
+
+    Example: on a $10.00 contribution, the patron pays $10.61, the creator
+    receives $10.00, Stripe takes $0.61, and Dory's balance changes by $0.
+
+    Returns an integer number of cents, rounded up.
     """
-    raw = math.ceil(price * PLATFORM_FEE_PERCENT)
-    ceiling = max(0, price - MIN_CREATOR_PAYOUT_CENTS)
-    return max(0, min(raw, ceiling))
+    return math.ceil(
+        (price * _STRIPE_FEE_PERCENT + _STRIPE_FEE_FIXED_CENTS)
+        / (1 - _STRIPE_FEE_PERCENT)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -65,13 +79,19 @@ def create_checkout_session(
     success_url: str | None = None,
     cancel_url: str | None = None,
 ):
-    """Create a Stripe Checkout Session for purchasing content. Customer derived from JWT."""
+    """Create a Stripe Checkout Session for purchasing content. Customer derived from JWT.
+
+    Uses a destination charge: the patron pays Dory, the platform balance takes
+    the Stripe processing fee, and the full creator-set ``price`` is transferred
+    to the connected account. The patron's total includes a transparent
+    processing-fee surcharge as a second line item.
+    """
     try:
         stripe_account = db.user_stripe_accounts.get_by_user(creator_id)
         if not stripe_account:
             return JSONResponse({"error": "Creator has not connected Stripe"}, status_code=400)
 
-        application_fee = _application_fee_cents(price)
+        surcharge = _processing_fee_surcharge_cents(price)
 
         checkout_session = stripe.checkout.Session.create(
             line_items=[
@@ -82,22 +102,39 @@ def create_checkout_session(
                         "unit_amount": price,
                     },
                     "quantity": 1,
-                }
+                },
+                {
+                    "price_data": {
+                        "currency": currency,
+                        "product_data": {
+                            "name": "Payment processing fee",
+                            "description": "Covers card processing — Dory takes nothing.",
+                        },
+                        "unit_amount": surcharge,
+                    },
+                    "quantity": 1,
+                },
             ],
             mode="payment",
             success_url=success_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
             cancel_url=cancel_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
             payment_intent_data={
-                "application_fee_amount": application_fee,
+                # application_fee_amount = surcharge → platform nets zero after
+                # Stripe deducts its processing fee from the platform balance.
+                "application_fee_amount": surcharge,
+                # Destination charge: the creator's connected account receives
+                # the price (charge - app_fee). Dory is the merchant of record.
+                "transfer_data": {"destination": stripe_account.stripe_account_id},
                 "metadata": {
                     "customer_id": str(user_id),
                     "creator_id": str(creator_id),
                     "series_id": str(series_id),
                     "content_id": str(content_id),
                     "content_type": content_type,
+                    "creator_payout_cents": str(price),
+                    "processing_fee_cents": str(surcharge),
                 },
             },
-            stripe_account=stripe_account.stripe_account_id,
         )
 
         return CheckoutSessionResponse(
@@ -130,13 +167,16 @@ def create_guest_checkout_session(
 
     guest_id must be a frontend-generated UUID prefixed with 'guest_'.
     Stripe collects the buyer's email; the webhook resolves it to a Supabase user.
+
+    Uses the same destination-charge + processing-fee-surcharge flow as the
+    authenticated endpoint — see create_checkout_session for the rationale.
     """
     try:
         stripe_account = db.user_stripe_accounts.get_by_user(creator_id)
         if not stripe_account:
             return JSONResponse({"error": "Creator has not connected Stripe"}, status_code=400)
 
-        application_fee = _application_fee_cents(price)
+        surcharge = _processing_fee_surcharge_cents(price)
 
         checkout_session = stripe.checkout.Session.create(
             line_items=[
@@ -147,23 +187,36 @@ def create_guest_checkout_session(
                         "unit_amount": price,
                     },
                     "quantity": 1,
-                }
+                },
+                {
+                    "price_data": {
+                        "currency": currency,
+                        "product_data": {
+                            "name": "Payment processing fee",
+                            "description": "Covers card processing — Dory takes nothing.",
+                        },
+                        "unit_amount": surcharge,
+                    },
+                    "quantity": 1,
+                },
             ],
             mode="payment",
             customer_creation="always",
             success_url=success_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
             cancel_url=cancel_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
             payment_intent_data={
-                "application_fee_amount": application_fee,
+                "application_fee_amount": surcharge,
+                "transfer_data": {"destination": stripe_account.stripe_account_id},
                 "metadata": {
                     "customer_id": guest_id,
                     "creator_id": str(creator_id),
                     "series_id": str(series_id),
                     "content_id": str(content_id),
                     "content_type": content_type,
+                    "creator_payout_cents": str(price),
+                    "processing_fee_cents": str(surcharge),
                 },
             },
-            stripe_account=stripe_account.stripe_account_id,
         )
 
         return CheckoutSessionResponse(
@@ -201,12 +254,22 @@ async def stripe_webhook(request: Request):
         return JSONResponse({"error": "Invalid signature"}, status_code=400)
 
     try:
-        if event["type"] == "payment_intent.succeeded":
+        event_type = event["type"]
+        if event_type == "payment_intent.succeeded":
             payment_intent = event["data"]["object"]
             _handle_successful_payment(payment_intent)
-        elif event["type"] == "payment_intent.payment_failed":
+        elif event_type == "payment_intent.payment_failed":
             payment_intent = event["data"]["object"]
             print(f"Payment failed for payment_intent: {payment_intent['id']}")
+        elif event_type == "charge.dispute.created":
+            # Reaches this endpoint only when the disputed charge was a
+            # destination charge (post-overhaul). Today's direct-charge
+            # disputes arrive at /stripe/connect/webhook instead.
+            _handle_dispute_created(event["data"]["object"])
+        elif event_type == "charge.dispute.updated":
+            _handle_dispute_updated(event["data"]["object"])
+        elif event_type == "charge.dispute.closed":
+            _handle_dispute_closed(event["data"]["object"])
 
         return JSONResponse({"status": "success"})
 
@@ -228,24 +291,18 @@ def _stripe_get(obj, key, default=None):
         return default
 
 
-def _resolve_guest_to_user_id(payment_intent, creator_id: str) -> str | None:
+def _resolve_guest_to_user_id(payment_intent) -> str | None:
     """Resolve a guest checkout to a real Supabase user ID.
 
     Fetches the buyer's email from the Stripe checkout session, then finds or
-    creates a Supabase user and sends them an invite email.
+    creates a Supabase user and sends them an invite email. Under the
+    destination-charge model, the Checkout Session lives on the platform
+    account, so no per-account scoping is required.
     """
     payment_intent_id = _stripe_get(payment_intent, "id")
 
-    # Get the buyer's email from the checkout session
     try:
-        stripe_account_record = db.user_stripe_accounts.get_by_user(creator_id)
-        stripe_account_id = stripe_account_record.stripe_account_id if stripe_account_record else None
-
-        list_kwargs = {"payment_intent": payment_intent_id, "limit": 1}
-        if stripe_account_id:
-            list_kwargs["stripe_account"] = stripe_account_id
-
-        sessions = stripe.checkout.Session.list(**list_kwargs)
+        sessions = stripe.checkout.Session.list(payment_intent=payment_intent_id, limit=1)
         if not sessions.data:
             print(f"No checkout session found for payment_intent {payment_intent_id}")
             return None
@@ -298,7 +355,7 @@ def _handle_successful_payment(payment_intent):
     content_type = _stripe_get(metadata, "content_type") or "episode"
 
     if customer_id and customer_id.startswith("guest_"):
-        resolved_id = _resolve_guest_to_user_id(payment_intent, creator_id)
+        resolved_id = _resolve_guest_to_user_id(payment_intent)
         if not resolved_id:
             print(f"Could not resolve guest {customer_id} to a Supabase user — aborting payment record")
             return
@@ -371,6 +428,132 @@ def _handle_successful_payment(payment_intent):
 
 
 # ---------------------------------------------------------------------------
+# Disputes & refunds
+# ---------------------------------------------------------------------------
+#
+# Money-flow policy (current, may change): Dory eats refunds and disputes.
+# The creator keeps what they were paid out.
+#
+# Implications for whoever adds the refund flow:
+#   - When calling ``stripe.Refund.create(...)``, do NOT pass
+#     ``reverse_transfer=True`` or ``refund_application_fee=True``. The refund
+#     amount should come out of the platform balance, not the creator's. This
+#     is the default behavior on destination charges.
+#
+# Implications for dispute handling:
+#   - We do NOT auto-reverse the transfer. A human responds via the Stripe
+#     Dashboard. Under destination charges, the dispute amount automatically
+#     debits the platform balance — no extra code needed to honor the policy.
+
+_DISPUTE_REASON_LABELS = {
+    "bank_cannot_process": "Bank can't process",
+    "check_returned": "Check returned",
+    "credit_not_processed": "Credit not processed",
+    "customer_initiated": "Customer initiated",
+    "debit_not_authorized": "Debit not authorized",
+    "duplicate": "Duplicate charge",
+    "fraudulent": "Fraudulent",
+    "general": "General",
+    "incorrect_account_details": "Incorrect account details",
+    "insufficient_funds": "Insufficient funds",
+    "product_not_received": "Product not received",
+    "product_unacceptable": "Product unacceptable",
+    "subscription_canceled": "Subscription canceled",
+    "unrecognized": "Unrecognized",
+}
+
+
+def _format_money(amount_cents: int, currency: str) -> str:
+    return f"{(currency or 'usd').upper()} {(amount_cents or 0) / 100:,.2f}"
+
+
+def _dispute_dashboard_url(dispute_id: str, stripe_account: str | None) -> str:
+    """Stripe Dashboard URL for the dispute, scoped to the connected account
+    when the dispute originated from a direct charge."""
+    if stripe_account:
+        return f"https://dashboard.stripe.com/{stripe_account}/disputes/{dispute_id}"
+    return f"https://dashboard.stripe.com/disputes/{dispute_id}"
+
+
+def _handle_dispute_created(dispute, stripe_account: str | None = None) -> None:
+    """Post a Slack alert when a new dispute hits.
+
+    Time-sensitive: we have 7-21 days to respond. Missing the deadline =
+    automatic loss + $15 dispute fee + counted toward the dispute rate
+    (0.75% network threshold triggers monitoring programs).
+    """
+    dispute_id = _stripe_get(dispute, "id", "")
+    amount = _stripe_get(dispute, "amount", 0) or 0
+    currency = _stripe_get(dispute, "currency", "usd") or "usd"
+    reason = _stripe_get(dispute, "reason", "general") or "general"
+    reason_label = _DISPUTE_REASON_LABELS.get(reason, reason)
+    status = _stripe_get(dispute, "status", "")
+    evidence_details = _stripe_get(dispute, "evidence_details")
+    due_by_ts = _stripe_get(evidence_details, "due_by") if evidence_details else None
+    due_by_str = (
+        _dt.datetime.utcfromtimestamp(due_by_ts).strftime("%b %d, %Y %H:%M UTC")
+        if due_by_ts
+        else "unknown"
+    )
+
+    log_error(
+        "stripe_dispute_created",
+        f"{reason_label} dispute for {_format_money(amount, currency)}",
+        endpoint=(
+            "/stripe/connect/webhook" if stripe_account else "/stripe/webhook"
+        ),
+        properties={
+            "dispute_id": dispute_id,
+            "amount": amount,
+            "currency": currency,
+            "reason": reason,
+            "status": status,
+            "due_by": due_by_ts,
+            "stripe_account": stripe_account,
+        },
+    )
+
+    text = (
+        f":rotating_light: *New dispute* — {_format_money(amount, currency)} • "
+        f"reason: *{reason_label}* • status: `{status}`\n"
+        f"Respond by *{due_by_str}*\n"
+        f"<{_dispute_dashboard_url(dispute_id, stripe_account)}|Open dispute in Stripe Dashboard>"
+    )
+    if stripe_account:
+        text += f"\nConnected account: `{stripe_account}`"
+
+    post_to_slack(text, webhook_url=SLACK_DISPUTES_WEBHOOK_URL)
+
+
+def _handle_dispute_updated(dispute, stripe_account: str | None = None) -> None:
+    """Lower-urgency alert when dispute state changes (evidence submitted,
+    Stripe moved it to review, etc.)."""
+    dispute_id = _stripe_get(dispute, "id", "")
+    status = _stripe_get(dispute, "status", "")
+
+    text = (
+        f":information_source: Dispute updated — status now `{status}`. "
+        f"<{_dispute_dashboard_url(dispute_id, stripe_account)}|View>"
+    )
+    post_to_slack(text, webhook_url=SLACK_DISPUTES_WEBHOOK_URL)
+
+
+def _handle_dispute_closed(dispute, stripe_account: str | None = None) -> None:
+    """Final outcome — won, lost, or warning closed."""
+    dispute_id = _stripe_get(dispute, "id", "")
+    status = _stripe_get(dispute, "status", "")
+    amount = _stripe_get(dispute, "amount", 0) or 0
+    currency = _stripe_get(dispute, "currency", "usd") or "usd"
+
+    icon = ":white_check_mark:" if status == "won" else ":x:"
+    text = (
+        f"{icon} Dispute closed — *{status}* — {_format_money(amount, currency)}. "
+        f"<{_dispute_dashboard_url(dispute_id, stripe_account)}|View>"
+    )
+    post_to_slack(text, webhook_url=SLACK_DISPUTES_WEBHOOK_URL)
+
+
+# ---------------------------------------------------------------------------
 # Stripe Connect
 # ---------------------------------------------------------------------------
 
@@ -405,6 +588,20 @@ def create_connected_account(
             capabilities={
                 "card_payments": {"requested": True},
                 "transfers": {"requested": True},
+            },
+            settings={
+                "payouts": {
+                    # 7-day rolling delay reduces fraud exposure during the
+                    # first 90 days of a creator's tenure (a fraudulent creator
+                    # can't cash out before we'd have time to react). After 90
+                    # days, consider relaxing per-account back to 2 days.
+                    "schedule": {"delay_days": 7},
+                    # Safety net: if a creator's balance ever goes negative
+                    # (rare under the "Dory takes the hit" policy, but possible
+                    # if the platform balance is depleted), Stripe attempts to
+                    # debit the creator's external bank account.
+                    "debit_negative_balances": True,
+                },
             },
         )
 
@@ -537,7 +734,13 @@ async def stripe_connect_webhook(request: Request):
     except stripe.SignatureVerificationError:
         return JSONResponse({"error": "Invalid signature"}, status_code=400)
 
-    if event["type"] == "account.updated":
+    event_type = event["type"]
+    # `event["account"]` is the connected account ID for Connect events. It's
+    # set on direct-charge dispute events, which is how we scope the Stripe
+    # Dashboard URL in the Slack alert.
+    connected_account_id = event.get("account")
+
+    if event_type == "account.updated":
         account = event["data"]["object"]
         stripe_account_id = account["id"]
         charges_enabled = _stripe_get(account, "charges_enabled") or False
@@ -553,6 +756,21 @@ async def stripe_connect_webhook(request: Request):
 
         print(
             f"Connect account updated: {stripe_account_id} charges_enabled={charges_enabled} details_submitted={details_submitted}"
+        )
+    elif event_type == "charge.dispute.created":
+        # Direct-charge disputes arrive here (today's checkout model). The
+        # connected account ID is needed so the Dashboard URL deep-links into
+        # the right account.
+        _handle_dispute_created(
+            event["data"]["object"], stripe_account=connected_account_id
+        )
+    elif event_type == "charge.dispute.updated":
+        _handle_dispute_updated(
+            event["data"]["object"], stripe_account=connected_account_id
+        )
+    elif event_type == "charge.dispute.closed":
+        _handle_dispute_closed(
+            event["data"]["object"], stripe_account=connected_account_id
         )
 
     return JSONResponse({"status": "ok"})

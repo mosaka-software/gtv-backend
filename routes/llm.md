@@ -11,7 +11,7 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 - `series_display.py` — Cover art / display settings (auth + ownership for writes)
 - `videos.py` — Bunny CDN video upload (auth required)
 - `events.py` — Event CRUD, free RSVP, ticket holder listing, my-tickets (auth + ownership for writes)
-- `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks). Webhook branches on `content_type`: episode→user_access, event→event_registration
+- `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks). Payment-completion webhook branches on `content_type`: episode→user_access, event→event_registration. Dispute events (`charge.dispute.created|updated|closed`) handled on BOTH webhook endpoints — direct-charge disputes arrive at `/stripe/connect/webhook`, destination-charge disputes at `/stripe/webhook`. Disputes fire a Slack alert via `SLACK_DISPUTES_WEBHOOK_URL` (see `utils/slack.py`). No auto transfer-reversal — current policy is "Dory takes the hit, not creator".
 - `analytics.py` — Event ingestion (no auth) + dashboard metrics (password-protected via `X-Dashboard-Password` header vs `DASHBOARD_PASSWORD` env var)
 
 ## Patterns
