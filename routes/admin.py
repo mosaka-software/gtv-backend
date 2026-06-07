@@ -50,10 +50,40 @@ def _user_email(user_id: str) -> str | None:
 
 
 def _transaction_count(user_id: str) -> int:
-    """Transactions where the user is the buyer or the seller."""
+    """Transactions where the user is the buyer or the seller.
+
+    Note: this assumes a series's transactions always carry creator_id = the
+    series owner. If that ever stops holding, a "non-blocked" user whose series
+    has transactions would instead trip the transactions.series_id RESTRICT at
+    delete time — which rolls back atomically (safe) but surfaces as a raw 500
+    rather than this clean block.
+    """
     return _count("transactions", "customer_id", user_id) + _count(
         "transactions", "creator_id", user_id
     )
+
+
+def _episode_count_for_owner(user_id: str) -> int:
+    """Episodes inside the user's series — these cascade away with the series."""
+    try:
+        series = (
+            db.client.table("series")
+            .select("id")
+            .eq("owner_id", user_id)
+            .execute()
+        )
+        ids = [row["id"] for row in (series.data or [])]
+        if not ids:
+            return 0
+        result = (
+            db.client.table("episodes")
+            .select("id", count="exact")
+            .in_("series_id", ids)
+            .execute()
+        )
+        return result.count or 0
+    except Exception:
+        return 0
 
 
 @router.get("/users/lookup")
@@ -78,6 +108,7 @@ def lookup_user(request: Request, username: str):
     # Per-table reference counts shown to the human before they confirm.
     references = {
         "series (owned)": _count("series", "owner_id", user_id),
+        "episodes (in owned series)": _episode_count_for_owner(user_id),
         "purchased access": _count("user_access", "user_id", user_id),
         "stripe accounts": _count("user_stripe_accounts", "user_id", user_id),
         "events (created)": _count("events", "creator_id", user_id),
@@ -140,7 +171,10 @@ def delete_user(user_id: str, request: Request, confirm_username: str):
 
     try:
         # Removing the auth.users row cascades everything else via migration 009.
-        _auth_client.auth.admin.delete_user(user_id)
+        # should_soft_delete=False (hard delete) is the library default, but we
+        # pass it explicitly so a version bump can't silently turn this into a
+        # soft delete — which would leave the row in place and fire no cascades.
+        _auth_client.auth.admin.delete_user(user_id, should_soft_delete=False)
     except Exception as e:
         return JSONResponse(
             {"error": f"Delete failed: {e}"}, status_code=500
