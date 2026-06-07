@@ -71,6 +71,7 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT â
 | POST | `/episode` | JWT + owner | episodes | Create episode with release type |
 | PUT | `/episode/{episode_id}` | JWT + owner | episodes | Update episode fields (JSON body) |
 | DELETE | `/episode/{episode_id}` | JWT + owner | episodes | Delete episode |
+| GET | `/episode/{episode_id}` | Optional JWT | episodes | Get single episode (computed fundraise/release fields; `has_access` when authenticated; hidden episodes only return to the owner) |
 | GET | `/episodes/{series_id}` | No | episodes | List episodes by series (with release checks) |
 | GET | `/episode/stream/{episode_id}` | JWT | episodes | Signed stream URL (access check) |
 | POST | `/videos/create-upload` | JWT | videos | Bunny video placeholder + TUS credentials |
