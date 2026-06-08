@@ -112,6 +112,62 @@ def delete_episode(episode_id: int, user_id: str = Depends(get_current_user)):
     return ""
 
 
+@router.get("/episode/{episode_id}", response_model=EpisodeListItem)
+def get_episode(
+    episode_id: int,
+    user_id: str | None = Depends(get_optional_user),
+):
+    """Get a single episode by id, with computed fundraise/release fields and
+    (when authenticated) the caller's access status. Public — episode metadata
+    is readable without auth. Hidden episodes only return to the series owner.
+
+    Response shape mirrors items in ``/episodes/{series_id}`` so callers can
+    handle a uniform Episode type regardless of which endpoint they hit.
+    """
+    try:
+        episode = db.episodes.get(episode_id)
+    except IndexError:
+        return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    if getattr(episode, "status", "active") == "deleted":
+        return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    series = db.series.get(episode.series_id)
+
+    is_owner = user_id is not None and user_id == series.owner_id
+    if episode.hidden and not is_owner:
+        return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    # Compute fundraise + release fields against the whole series context.
+    # Reusing list_by_series keeps the shape identical to the list endpoint —
+    # the alternative (per-episode enrichment) risks drift between the two.
+    seasons_order = json.loads(series.seasons) if series.seasons else []
+    series_total = db.transactions.get_series_total(episode.series_id)
+    episodes_list, new_baseline = db.episodes.list_by_series(
+        episode.series_id,
+        seasons_order=seasons_order,
+        fundraise_baseline=series.fundraise_baseline,
+        series_total=series_total,
+        include_hidden=True,
+    )
+    if new_baseline != series.fundraise_baseline:
+        db.series.update(episode.series_id, fundraise_baseline=new_baseline)
+
+    enriched = next((ep for ep in episodes_list if ep.id == episode_id), None)
+    if enriched is None:
+        # Episode was deleted or made invisible between the two reads.
+        return JSONResponse({"error": "Episode not found"}, status_code=404)
+
+    d = vars(enriched)
+    if user_id:
+        accessible_ids = set(
+            db.user_access.get_accessible_content_ids(user_id, episode.series_id)
+        )
+        d["has_access"] = episode_id in accessible_ids
+
+    return EpisodeListItem(**d)
+
+
 @router.get("/episodes/{series_id}", response_model=list[EpisodeListItem])
 def get_episodes_by_series(
     series_id: int,
