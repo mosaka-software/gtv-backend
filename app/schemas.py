@@ -159,6 +159,8 @@ class EpisodeListItem(EpisodeResponse):
     fundraise_start: Optional[int] = None
     fundraise_end: Optional[int] = None
     fundraise_progress: Optional[float] = None
+    # Cents raised toward this episode's fundraise chunk. Clamped to [0, fundraise_amount].
+    fundraise_raised: Optional[int] = None
     has_access: Optional[bool] = None
 
 
@@ -362,6 +364,40 @@ class RevenueMetricsResponse(BaseModel):
     current_month_revenue_cents: int
     prev_month_revenue_cents: int
     monthly_growth_pct: Optional[float] = None
+
+
+class FunnelMetricsResponse(BaseModel):
+    """Named-event funnel counts over a rolling window.
+
+    Each field is a raw count of analytics_events rows where event_type matches
+    the field name, since `window_start_ts`. Frontend computes conversion %s
+    by dividing adjacent fields. Adding a new event to track? Add a field here
+    AND to /analytics/dashboard/funnels in routes/analytics.py.
+    """
+
+    window_start_ts: int
+    window_seconds: int
+
+    # Signup
+    signup_started: int = 0
+    signup_completed: int = 0
+
+    # Maker
+    series_created: int = 0
+    episode_upload_started: int = 0
+    episode_upload_succeeded: int = 0
+    episode_published: int = 0
+
+    # Viewer
+    series_page_viewed: int = 0
+    episode_page_viewed: int = 0
+    episode_stream_started: int = 0
+    fundraise_progress_viewed: int = 0
+
+    # Purchase
+    checkout_started: int = 0
+    checkout_redirected: int = 0
+    payment_completed: int = 0
 
 
 # ---------------------------------------------------------------------------
