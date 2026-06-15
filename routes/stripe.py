@@ -42,23 +42,21 @@ def _processing_fee_surcharge_cents(price: int) -> int:
     """Surcharge added on top of the creator's price so the creator nets the
     listed price after Stripe's processing fee.
 
-    Under direct charges with Express's default ``controller.fees.payer =
-    application_express``, Stripe bills the PLATFORM for processing on every
-    transaction. We compute the surcharge to equal the Stripe fee on the
-    total charge so that:
+    Under direct charges on Express, Stripe debits its processing fee
+    directly from the connected account's gross. We compute the surcharge to
+    equal the Stripe fee on the total charge so that:
 
       - Customer pays ``price + surcharge`` on the connected account.
-      - Dory takes ``application_fee_amount = surcharge`` back into platform
-        balance.
-      - Stripe bills Dory ``surcharge`` in processing fees.
-      - Net to Dory: 0. Net to creator: ``price``.
+      - Stripe takes ``surcharge`` from the connected account for processing.
+      - Connected account nets exactly ``price``.
+      - Dory takes no application fee — net 0 on every transaction.
 
     Math (solving ``surcharge = (price + surcharge) * 2.9% + $0.30``)::
 
         surcharge = (price * 2.9% + $0.30) / (1 - 2.9%)
 
     Example: on a $10.00 contribution, the patron pays $10.61, Stripe takes
-    $0.61, the creator nets $10.00, Dory's net is 0.
+    $0.61 from the creator's gross, the creator nets $10.00, Dory's net is 0.
 
     Returns an integer number of cents, rounded up.
     """
@@ -130,13 +128,13 @@ def create_checkout_session(
             success_url=success_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
             cancel_url=cancel_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
             payment_intent_data={
-                # application_fee_amount = surcharge: under Express's default
-                # controller.fees.payer = application_express, Stripe bills the
-                # PLATFORM for processing (not the creator's balance). We pull
-                # the surcharge back as an application fee so Dory's platform
-                # balance nets zero after Stripe debits its fee — same end
-                # state for the creator (nets `price`) and for Dory (nets 0).
-                "application_fee_amount": surcharge,
+                # No application_fee_amount: Dory takes nothing. Under direct
+                # charges on Express, Stripe debits its processing fee directly
+                # from the connected account's gross (verified empirically — an
+                # earlier assumption that Stripe bills the platform under
+                # `application_express` turned out to be wrong). Setting an
+                # app_fee here would double-charge the creator: once from the
+                # Stripe fee, once from the app_fee transferred to platform.
                 "metadata": {
                     "customer_id": str(user_id),
                     "creator_id": str(creator_id),
@@ -149,9 +147,8 @@ def create_checkout_session(
             },
             # Direct charge: this Session, PaymentIntent, and Charge live on
             # the creator's connected account. The creator is merchant of
-            # record; Stripe Express's default fees.payer routes the processing
-            # fee bill to Dory's platform — which is why we take application_fee
-            # to break even (NOT to keep profit).
+            # record; Stripe takes the processing fee from their gross; the
+            # patron's surcharge offsets that so the creator nets `price`.
             stripe_account=stripe_account.stripe_account_id,
         )
 
@@ -223,8 +220,9 @@ def create_guest_checkout_session(
             success_url=success_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=success",
             cancel_url=cancel_url or f"{BASE_URL}/payment/redirect?series_id={series_id}&status=cancel",
             payment_intent_data={
-                # See create_checkout_session for application_fee_amount rationale.
-                "application_fee_amount": surcharge,
+                # No application_fee_amount — see create_checkout_session for
+                # the rationale (creator's gross already takes Stripe's fee
+                # directly under direct charges).
                 "metadata": {
                     "customer_id": guest_id,
                     "creator_id": str(creator_id),
@@ -632,6 +630,29 @@ def create_connected_account(
                 stripe_account_id=existing.stripe_account_id,
             )
 
+        # Prefill what we know so Stripe's hosted onboarding asks fewer
+        # questions and creators can focus on what only they can provide
+        # (legal name, SSN/EIN, bank account, etc.). Stripe Connect Onboarding
+        # doesn't ask for prefilled fields — it just asks the creator to
+        # confirm them before accepting the Service Agreement.
+        profile = db.profiles.get(user_id)
+        username = getattr(profile, "username", None) if profile else None
+        business_profile: dict = {
+            # MCC 5815 = "Digital Goods – Media, Books, Movies, Music".
+            # Closest match for what Dory creators sell (films/episodes/series).
+            # Surfaces as "Music and other media" in Stripe's industry picker.
+            "mcc": "5815",
+            "product_description": (
+                "Films, series, and episodic content sold on Dory, an indie "
+                "streaming platform for filmmakers."
+            ),
+        }
+        if username:
+            # Stripe rejects "generic URLs or websites under construction".
+            # The creator's public Dory profile page satisfies their requirement
+            # by showing the actual work being sold.
+            business_profile["url"] = f"{FRONTEND_URL}/@{username}"
+
         account = stripe.Account.create(
             type="express",
             metadata={"user_id": str(user_id)},
@@ -642,6 +663,7 @@ def create_connected_account(
             capabilities={
                 "card_payments": {"requested": True},
             },
+            business_profile=business_profile,
             settings={
                 "payouts": {
                     # Recovery hook — if the creator's balance ever goes
@@ -786,55 +808,76 @@ async def stripe_connect_webhook(request: Request):
         return JSONResponse({"error": "Invalid signature"}, status_code=400)
 
     event_type = event["type"]
-    # `event["account"]` is the connected account ID for Connect events. It's
-    # set on direct-charge dispute events, which is how we scope the Stripe
-    # Dashboard URL in the Slack alert.
-    connected_account_id = event.get("account")
+    # Use _stripe_get (not .get) — `event` is a Stripe StripeObject, not a
+    # plain dict, and it doesn't expose dict's .get() method. `event[...]`
+    # works for known-present keys but raises KeyError for missing ones, so
+    # we route through the helper to safely default to None.
+    connected_account_id = _stripe_get(event, "account")
 
-    if event_type == "account.updated":
-        account = event["data"]["object"]
-        stripe_account_id = account["id"]
-        charges_enabled = _stripe_get(account, "charges_enabled") or False
-        details_submitted = _stripe_get(account, "details_submitted") or False
+    try:
+        if event_type == "account.updated":
+            account = event["data"]["object"]
+            stripe_account_id = account["id"]
+            charges_enabled = _stripe_get(account, "charges_enabled") or False
+            details_submitted = _stripe_get(account, "details_submitted") or False
 
-        # See /stripe/connect/status: use charges_enabled (not details_submitted)
-        # as the source of truth for onboarding_complete.
-        db.user_stripe_accounts.update_status(
-            stripe_account_id=stripe_account_id,
-            onboarding_complete=charges_enabled,
-            charges_enabled=charges_enabled,
-        )
+            # See /stripe/connect/status: use charges_enabled (not details_submitted)
+            # as the source of truth for onboarding_complete.
+            db.user_stripe_accounts.update_status(
+                stripe_account_id=stripe_account_id,
+                onboarding_complete=charges_enabled,
+                charges_enabled=charges_enabled,
+            )
 
-        print(
-            f"Connect account updated: {stripe_account_id} charges_enabled={charges_enabled} details_submitted={details_submitted}"
-        )
-    elif event_type == "payment_intent.succeeded":
-        # Direct charges → PaymentIntent lives on the connected account, event
-        # fires here. Forward the account id so the downstream guest-resolver
-        # can scope its Checkout Session lookup correctly.
-        _handle_successful_payment(
-            event["data"]["object"], stripe_account=connected_account_id
-        )
-    elif event_type == "payment_intent.payment_failed":
-        payment_intent = event["data"]["object"]
-        print(
-            f"Payment failed for payment_intent {payment_intent['id']} on "
-            f"connected account {connected_account_id}"
-        )
-    elif event_type == "charge.dispute.created":
-        # Direct-charge disputes fire on the connected account and land here.
-        # connected_account_id scopes the Stripe Dashboard URL in the Slack
-        # alert so a human can deep-link into the right account.
-        _handle_dispute_created(
-            event["data"]["object"], stripe_account=connected_account_id
-        )
-    elif event_type == "charge.dispute.updated":
-        _handle_dispute_updated(
-            event["data"]["object"], stripe_account=connected_account_id
-        )
-    elif event_type == "charge.dispute.closed":
-        _handle_dispute_closed(
-            event["data"]["object"], stripe_account=connected_account_id
-        )
+            print(
+                f"Connect account updated: {stripe_account_id} charges_enabled={charges_enabled} details_submitted={details_submitted}"
+            )
+        elif event_type == "payment_intent.succeeded":
+            # Direct charges → PaymentIntent lives on the connected account, event
+            # fires here. Forward the account id so the downstream guest-resolver
+            # can scope its Checkout Session lookup correctly.
+            _handle_successful_payment(
+                event["data"]["object"], stripe_account=connected_account_id
+            )
+        elif event_type == "payment_intent.payment_failed":
+            payment_intent = event["data"]["object"]
+            print(
+                f"Payment failed for payment_intent {payment_intent['id']} on "
+                f"connected account {connected_account_id}"
+            )
+        elif event_type == "charge.dispute.created":
+            # Direct-charge disputes fire on the connected account and land here.
+            # connected_account_id scopes the Stripe Dashboard URL in the Slack
+            # alert so a human can deep-link into the right account.
+            _handle_dispute_created(
+                event["data"]["object"], stripe_account=connected_account_id
+            )
+        elif event_type == "charge.dispute.updated":
+            _handle_dispute_updated(
+                event["data"]["object"], stripe_account=connected_account_id
+            )
+        elif event_type == "charge.dispute.closed":
+            _handle_dispute_closed(
+                event["data"]["object"], stripe_account=connected_account_id
+            )
 
-    return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "ok"})
+
+    except Exception as e:
+        # Mirrors the try/except on /stripe/webhook so failures get logged to
+        # analytics_errors instead of disappearing into a generic FastAPI 500.
+        # Returning 500 (not 200) so Stripe retries — which lets us recover
+        # once the underlying bug is fixed without re-triggering the source
+        # event manually.
+        log_error(
+            "stripe_connect_webhook_error",
+            str(e),
+            endpoint="/stripe/connect/webhook",
+            exc=e,
+            properties={
+                "event_type": event_type,
+                "event_id": _stripe_get(event, "id"),
+                "connected_account_id": connected_account_id,
+            },
+        )
+        return JSONResponse({"error": str(e)}, status_code=500)
