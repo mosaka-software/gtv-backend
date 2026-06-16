@@ -656,12 +656,13 @@ def create_connected_account(
         account = stripe.Account.create(
             type="express",
             metadata={"user_id": str(user_id)},
-            # Direct charges under Managed Risk only need card_payments.
-            # The transfers capability would be required if Dory ever pushed
-            # transfers from the platform balance into the creator's account
-            # (destination charges, top-ups), which we don't do.
+            # Stripe enforces card_payments + transfers as a pair on Account
+            # creation, even though our direct-charge flow doesn't actively use
+            # platform→connected transfers. Requesting card_payments alone
+            # returns a 400 from Stripe's preflight.
             capabilities={
                 "card_payments": {"requested": True},
+                "transfers": {"requested": True},
             },
             business_profile=business_profile,
             settings={
