@@ -4,6 +4,17 @@ import time
 import hashlib
 from typing import Dict
 
+from utils.bunny_token import sign_url
+
+
+# Once Bunny URL Token Authentication is enabled, the token is validated on every
+# HLS request — including each segment fetched throughout playback — so it must
+# outlive the longest video plus pauses/seeks. A short TTL makes playback 403
+# mid-stream when the token lapses. 6h comfortably covers any single viewing
+# session; the web player also re-fetches a fresh URL on a 401/403 as a backstop
+# (see gtv-frontend apps/web/src/hooks/useVideoPlayer.ts).
+PLAYBACK_TOKEN_TTL_SECONDS = 6 * 60 * 60  # 6 hours
+
 
 class Bunny:
     def __init__(self):
@@ -68,29 +79,29 @@ class Bunny:
         except Exception:
             return None
 
-    def signed_stream_url(self, video_guid: str, ttl_seconds: int = 3600) -> str:
+    def signed_stream_url(self, video_guid: str, ttl_seconds: int = PLAYBACK_TOKEN_TTL_SECONDS) -> str:
         """Generate a signed streaming URL for a video.
 
-        Uses path-based token format so hls.js sub-playlist requests inherit the token.
-        Falls back to a plain (unsigned) URL if BUNNY_TOKEN_AUTH_KEY is not configured.
-        """
-        import base64
-        from urllib.parse import quote
+        Uses Bunny's directory-token format (token scoped to ``/{guid}/``) so the
+        master playlist, sub-playlists, and .ts segments all inherit the token via
+        relative-URL resolution in hls.js. Falls back to a plain (unsigned) URL if
+        BUNNY_TOKEN_AUTH_KEY is not configured.
 
+        Signing uses Bunny's current "HS256-" HMAC-SHA256 scheme (utils/bunny_token,
+        vendored from BunnyWay's official reference). The previous in-house signer
+        used the deprecated plain-SHA256 format, which the pull zone rejects with
+        403 once URL Token Authentication is enabled.
+        """
         plain_url = f"https://{self.pull_zone}.b-cdn.net/{video_guid}/playlist.m3u8"
 
         if not self.token_auth_key:
             print(f"[Bunny] BUNNY_TOKEN_AUTH_KEY not set — serving unsigned URL for {video_guid}")
             return plain_url
 
-        directory_path = f"/{video_guid}/"
-        expires = int(time.time()) + ttl_seconds
-
-        # Bunny path-based token: SHA256(token_auth_key + directory_path + expires)
-        hashable = f"{self.token_auth_key}{directory_path}{expires}"
-        token_bytes = hashlib.sha256(hashable.encode()).digest()
-        token = base64.b64encode(token_bytes).decode()
-        token = token.replace("+", "-").replace("/", "_").replace("=", "")
-
-        token_path_encoded = quote(directory_path, safe="")
-        return f"https://{self.pull_zone}.b-cdn.net/bcdn_token={token}&expires={expires}&token_path={token_path_encoded}{directory_path}playlist.m3u8"
+        return sign_url(
+            plain_url,
+            self.token_auth_key,
+            expiration_time=ttl_seconds,
+            is_directory=True,
+            path_allowed=f"/{video_guid}/",
+        )
