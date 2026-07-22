@@ -443,3 +443,65 @@ class WaitlistEntryResponse(BaseModel):
 class JoinWaitlistBody(BaseModel):
     email: str
     variant: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Funding newsletter (Sow Fund Radar)
+# ---------------------------------------------------------------------------
+
+
+class FundingProfileCreate(BaseModel):
+    # Required
+    name: str
+    email: str
+    location_country: str
+    career_stage: str            # student|emerging|mid|established
+    project_logline: str
+    project_stage: str           # development|preproduction|production|post|distribution
+    # Optional / defaulted (survey fields; money as {min,max} integer cents)
+    location_city: Optional[str] = None
+    location_region: Optional[str] = None
+    formats: list = []
+    genres: list = []
+    past_work_links: list = []
+    track_record: Optional[str] = None
+    budget_range_cents: Optional[dict] = None
+    seeking_cents: Optional[dict] = None
+    funding_use: list = []
+    fiscal_sponsor: str = "no"   # yes|no|unsure
+    communities_themes: Optional[str] = None
+    favorite_brands: Optional[str] = None
+    demographics: list = []      # consent-gated; dropped unless consent_demographics
+    can_travel: Optional[bool] = None
+    notes: Optional[str] = None
+    consent_demographics: bool = False
+
+
+class FundingProfileResponse(BaseModel):
+    id: int
+    email: str
+    name: str
+    user_id: Optional[str] = None
+    location_city: Optional[str] = None
+    location_region: Optional[str] = None
+    location_country: Optional[str] = None
+    career_stage: Optional[str] = None
+    formats: list = []
+    genres: list = []
+    past_work_links: list = []
+    track_record: Optional[str] = None
+    project_logline: Optional[str] = None
+    project_stage: Optional[str] = None
+    budget_range_cents: Optional[dict] = None
+    seeking_cents: Optional[dict] = None
+    funding_use: list = []
+    fiscal_sponsor: Optional[str] = None
+    communities_themes: Optional[str] = None
+    favorite_brands: Optional[str] = None
+    demographics: Optional[list] = None
+    can_travel: Optional[bool] = None
+    notes: Optional[str] = None
+    consent_demographics: bool = False
+    email_confirmed: bool = False
+    status: str = "active"
+    created_ts: int

@@ -61,6 +61,7 @@ def mock_db():
         patch("routes.events.db", db),
         patch("routes.videos.db", db),
         patch("routes.stripe.db", db),
+        patch("routes.funding.db", db),
     ):
         yield db
 
