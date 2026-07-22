@@ -48,6 +48,41 @@ def send_video_ready_email(to_email: str, video_title: str, series_slug: str | N
     })
 
 
+def send_funding_confirmation_email(to_email: str, confirm_url: str):
+    """Double-opt-in confirmation for the Sow Fund Radar funding newsletter."""
+    _client().Emails.send({
+        "from": _FROM,
+        "to": to_email,
+        "subject": "Confirm your Sow Fund Radar signup",
+        "html": f"""
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#000000;font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#F0ECE5;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#000000;padding:48px 16px;">
+    <tr><td align="center">
+      <table width="100%" style="max-width:520px;background:#111111;border:1px solid #1C1C1C;border-radius:16px;padding:40px 36px;">
+        <tr><td>
+          <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:#C4D8E8;font-weight:600;">Sow Fund Radar</p>
+          <h1 style="margin:0 0 16px;font-size:24px;font-weight:700;color:#F0ECE5;line-height:1.25;">Confirm your signup</h1>
+          <p style="margin:0 0 28px;font-size:15px;color:#8A8578;line-height:1.6;">
+            One tap and we'll start sending you the funding you should actually apply for — matched to your work.
+          </p>
+          <a href="{confirm_url}"
+             style="display:inline-block;padding:12px 28px;background:transparent;border:1px solid rgba(196,216,232,0.4);border-radius:999px;color:#C4D8E8;font-size:14px;font-weight:500;text-decoration:none;">
+            Confirm my email →
+          </a>
+          <p style="margin:32px 0 0;font-size:12px;color:#8A8578;">You're receiving this because you signed up at dory.world/funding. If that wasn't you, ignore this email.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
+""",
+    })
+
+
 def send_video_failed_email(to_email: str, video_title: str):
     _client().Emails.send({
         "from": _FROM,

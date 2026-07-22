@@ -792,6 +792,37 @@ class FilmmakerWaitlistRepository(BaseRepository):
         return _rows(result.data)
 
 
+class FundingProfilesRepository(BaseRepository):
+    """funding_profiles — Sow Fund Radar intake. Keyed for upsert by email."""
+
+    def __init__(self, client):
+        super().__init__(client, "funding_profiles")
+
+    def get_by_email(self, email: str):
+        result = self._table.select("*").eq("email", email).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def upsert_by_email(self, **fields):
+        result = self._table.upsert(fields, on_conflict="email").execute()
+        return _row(result.data[0])
+
+    def list_all(self, since_ts: int | None = None):
+        query = self._table.select("*")
+        if since_ts:
+            query = query.gte("created_ts", since_ts)
+        result = query.order("created_ts", desc=True).execute()
+        return _rows(result.data)
+
+    def set_status(self, email: str, status: str):
+        self._table.update({"status": status}).eq("email", email).execute()
+
+    def set_confirmed(self, email: str):
+        self._table.update({"email_confirmed": True}).eq("email", email).execute()
+
+    def delete_by_email(self, email: str):
+        self._table.delete().eq("email", email).execute()
+
+
 class SupabaseDatabase:
     """Main database class. Instantiates Supabase client and all repositories."""
 
@@ -821,3 +852,4 @@ class SupabaseDatabase:
         self.analytics_errors = AnalyticsErrorsRepository(self.client)
         self.creator_whitelist = CreatorWhitelistRepository(self.client)
         self.filmmaker_waitlist = FilmmakerWaitlistRepository(self.client)
+        self.funding_profiles = FundingProfilesRepository(self.client)
