@@ -13,6 +13,7 @@ JSON API consumed by the mobile app and React web frontend. Each file defines an
 - `events.py` — Event CRUD, free RSVP, ticket holder listing, my-tickets (auth + ownership for writes)
 - `stripe.py` — Checkout, payment webhooks, Stripe Connect (auth required except webhooks). **Charge model: direct charges + Managed Risk + Dory takes 0.** Sessions created on the creator's connected account (`stripe_account=` param). Patron pays `price + surcharge`; Stripe fee comes off the creator's balance; creator nets `price`. Webhook routing: payment + dispute events fire on the connected account and arrive at `/stripe/connect/webhook` (where `_handle_successful_payment` lives). Payment-completion handler branches on `content_type`: episode→user_access, event→event_registration. `/stripe/webhook` is a near-empty defensive fallback. Disputes fire a Slack alert via `SLACK_DISPUTES_WEBHOOK_URL` (see `utils/slack.py`); Dory submits evidence on behalf of creators via the Stripe Dashboard.
 - `analytics.py` — Event ingestion (no auth) + dashboard metrics (password-protected via `X-Dashboard-Password` header vs `DASHBOARD_PASSWORD` env var)
+- `funding.py` — Sow Fund Radar funding-newsletter intake. Public survey submission (`POST /funding/profiles`, upsert-by-email), dashboard-password export for the matching pipeline, and tokenized confirm/unsubscribe/delete. Demographics (survey field 15) are consent-gated: rejected with 400 unless `consent_demographics=true`, and never stored without consent. Tokens are `HMAC(email, FUNDING_TOKEN_SECRET)`. Double-opt-in confirmation email is best-effort (a mail failure never fails the signup).
 
 ## Patterns
 
@@ -95,3 +96,8 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT �
 | GET | `/analytics/dashboard/users` | Dashboard PW | analytics | DAU/WAU/MAU, user growth, D1/D7/D30/M1 retention |
 | GET | `/analytics/dashboard/system` | Dashboard PW | analytics | Error counts, error rate, recent errors |
 | GET | `/analytics/dashboard/revenue` | Dashboard PW | analytics | MRR, ARR, ACV, customer count, monthly growth |
+| POST | `/funding/profiles` | No | funding | Submit funding survey; upsert-by-email; consent-gates demographics; fires double-opt-in email; returns `{id}` |
+| GET | `/funding/profiles` | Dashboard PW | funding | Export profiles for the matcher; optional `?since_ts=` |
+| GET | `/funding/profiles/confirm` | Token (`e`,`t`) | funding | Confirm double-opt-in email |
+| PUT | `/funding/profiles/unsubscribe` | Token (`e`,`t`) | funding | Set status=unsubscribed |
+| DELETE | `/funding/profiles` | Token (`e`,`t`) | funding | Hard-delete on request (privacy promise) |

@@ -21,6 +21,7 @@ from routes.analytics import router as analytics_router
 from routes.whitelist import router as whitelist_router
 from routes.webhooks import router as webhooks_router
 from routes.admin import router as admin_router
+from routes.funding import router as funding_router
 
 app = FastAPI()
 
@@ -75,3 +76,4 @@ app.include_router(analytics_router)
 app.include_router(whitelist_router)
 app.include_router(webhooks_router)
 app.include_router(admin_router)
+app.include_router(funding_router)
