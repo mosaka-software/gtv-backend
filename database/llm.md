@@ -16,6 +16,7 @@ Migrations:
 - `migrations/004_events.sql` — creates `events` and `event_registrations` tables for in-person event management and ticketing
 - `migrations/005_analytics.sql` — creates `analytics_events` and `analytics_errors` tables for behavioral event logging and system error tracking
 - `migrations/010_funding_profiles.sql` — creates `funding_profiles` (Sow Fund Radar funding-newsletter intake; demographics consent-gated in their own column)
+- `migrations/011_funding_opportunities.sql` — creates `funding_opportunities` (the corpus the matcher scores against; rows are `needs_review` until Lani verifies)
 
 ## Supabase Auth
 
@@ -61,6 +62,7 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | analytics_events | id (bigint) | AnalyticsEventsRepository | Behavioral event log (page_view, episode_play, user_signup, etc.). user_id nullable for pre-auth events |
 | analytics_errors | id (bigint) | AnalyticsErrorsRepository | Client and server error log with optional stack_trace and endpoint |
 | funding_profiles | id (bigint) | FundingProfilesRepository | Sow Fund Radar intake. UNIQUE email (upsert key). `demographics` consent-gated in its own column, never in analytics, deletable. `status` active\|unsubscribed\|deleted |
+| funding_opportunities | id (bigint) | FundingOpportunitiesRepository | Corpus of grants/labs/competitions. UNIQUE url (scout upsert-by-url). Only `status='active'` + `verified_ts>0` is matchable; `needs_review` until Lani verifies |
 
 ## Adding a New Table
 

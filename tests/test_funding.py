@@ -88,6 +88,29 @@ class TestListFundingProfiles:
         assert r.json()[0]["email"] == "a@x.com"
 
 
+class TestConfirmLinkEncoding:
+    def test_plus_alias_email_link_is_url_encoded(self, client, mock_db, ns):
+        """A '+' in the email must be percent-encoded in the confirmation link, or it
+        decodes to a space downstream and the confirm token 403s (Gmail +aliases)."""
+        import routes.funding as F
+        from unittest.mock import patch
+
+        mock_db.funding_profiles.upsert_by_email.return_value = ns(id=42)
+        captured = {}
+
+        def fake_send(to_email, confirm_url):
+            captured['to'] = to_email
+            captured['url'] = confirm_url
+
+        with patch.object(F, 'send_funding_confirmation_email', fake_send):
+            r = client.post('/funding/profiles', json=dict(BASE, email='Maya+Film@Example.com'))
+
+        assert r.status_code == 201
+        assert captured['to'] == 'maya+film@example.com'          # stored/keyed raw+lowercased
+        assert 'e=maya%2Bfilm%40example.com' in captured['url']    # '+'→%2B, '@'→%40 in the link
+        assert '?e=maya+film' not in captured['url']               # no raw '+' left in the query
+
+
 class TestTokenizedEndpoints:
     def test_confirm_valid_token(self, client, mock_db):
         tok = _make_token("maya@example.com")
@@ -116,3 +139,66 @@ class TestTokenizedEndpoints:
         r = client.delete("/funding/profiles?e=maya@example.com&t=nope")
         assert r.status_code == 403
         mock_db.funding_profiles.delete_by_email.assert_not_called()
+
+
+OPP_BASE = {"type": "grant", "name": "Test Fund", "url": "https://ex.org/fund"}
+
+
+def _opp_ns(ns, **over):
+    base = dict(
+        id=5, type="grant", name="F", org=None, url=None, description=None,
+        amount_cents=None, deadline_ts=0, recurring="annual", eligibility={},
+        application_burden=None, prestige=None, themes=[], alumni_circuit=[],
+        warm_path=None, source="scrape", verified_ts=0, status="needs_review", created_ts=1,
+    )
+    base.update(over)
+    return ns(**base)
+
+
+class TestFundingOpportunities:
+    def test_list_requires_dashboard_password(self, client, mock_db):
+        assert client.get("/funding/opportunities").status_code == 403
+
+    def test_list_with_password_and_status_filter(self, client, mock_db, ns):
+        mock_db.funding_opportunities.list_filtered.return_value = [_opp_ns(ns, name="Firelight")]
+        r = client.get("/funding/opportunities?status=needs_review", headers=DASH)
+        assert r.status_code == 200
+        assert r.json()[0]["name"] == "Firelight"
+        mock_db.funding_opportunities.list_filtered.assert_called_once_with("needs_review")
+
+    def test_create_requires_password(self, client, mock_db):
+        assert client.post("/funding/opportunities", json=OPP_BASE).status_code == 403
+
+    def test_create_lands_needs_review(self, client, mock_db, ns):
+        mock_db.funding_opportunities.create.return_value = ns(id=9)
+        r = client.post("/funding/opportunities", json=OPP_BASE, headers=DASH)
+        assert r.status_code == 201 and r.json()["id"] == 9
+        _, kwargs = mock_db.funding_opportunities.create.call_args
+        assert kwargs["status"] == "needs_review" and kwargs["verified_ts"] == 0
+
+    def test_verify_stamps_verified_ts(self, client, mock_db, ns):
+        mock_db.funding_opportunities.get_or_none.return_value = _opp_ns(ns)
+        mock_db.funding_opportunities.update.return_value = _opp_ns(ns, status="active", verified_ts=123)
+        r = client.put("/funding/opportunities/5", json={"status": "active"}, headers=DASH)
+        assert r.status_code == 200
+        _, kwargs = mock_db.funding_opportunities.update.call_args
+        assert kwargs["status"] == "active" and kwargs["verified_ts"] > 0  # auto-stamped
+
+    def test_update_attrs_only_does_not_stamp_verified(self, client, mock_db, ns):
+        mock_db.funding_opportunities.get_or_none.return_value = _opp_ns(ns)
+        mock_db.funding_opportunities.update.return_value = _opp_ns(ns, prestige=4)
+        r = client.put("/funding/opportunities/5", json={"prestige": 4}, headers=DASH)
+        assert r.status_code == 200
+        _, kwargs = mock_db.funding_opportunities.update.call_args
+        assert kwargs == {"prestige": 4}  # nothing else touched; verified_ts NOT set
+
+    def test_update_nonexistent_404(self, client, mock_db):
+        mock_db.funding_opportunities.get_or_none.return_value = None
+        r = client.put("/funding/opportunities/999", json={"prestige": 3}, headers=DASH)
+        assert r.status_code == 404
+
+    def test_delete_requires_password_then_deletes(self, client, mock_db):
+        assert client.delete("/funding/opportunities/5").status_code == 403
+        r = client.delete("/funding/opportunities/5", headers=DASH)
+        assert r.status_code == 200
+        mock_db.funding_opportunities.delete.assert_called_once_with(5)

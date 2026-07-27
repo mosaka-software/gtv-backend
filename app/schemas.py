@@ -505,3 +505,63 @@ class FundingProfileResponse(BaseModel):
     email_confirmed: bool = False
     status: str = "active"
     created_ts: int
+
+
+class FundingOpportunityCreate(BaseModel):
+    type: str
+    name: str
+    org: Optional[str] = None
+    url: Optional[str] = None
+    description: Optional[str] = None
+    amount_cents: Optional[dict] = None
+    deadline_ts: int = 0
+    recurring: str = "annual"
+    eligibility: dict = {}
+    application_burden: Optional[int] = None
+    prestige: Optional[int] = None
+    themes: list = []
+    alumni_circuit: list = []
+    warm_path: Optional[str] = None
+    source: str = "scrape"
+
+
+class FundingOpportunityUpdate(BaseModel):
+    type: Optional[str] = None
+    name: Optional[str] = None
+    org: Optional[str] = None
+    url: Optional[str] = None
+    description: Optional[str] = None
+    amount_cents: Optional[dict] = None
+    deadline_ts: Optional[int] = None
+    recurring: Optional[str] = None
+    eligibility: Optional[dict] = None
+    application_burden: Optional[int] = None
+    prestige: Optional[int] = None
+    themes: Optional[list] = None
+    alumni_circuit: Optional[list] = None
+    warm_path: Optional[str] = None
+    source: Optional[str] = None
+    status: Optional[str] = None            # needs_review|active|expired
+    verified_ts: Optional[int] = None       # set automatically when status→active if omitted
+
+
+class FundingOpportunityResponse(BaseModel):
+    id: int
+    type: str
+    name: str
+    org: Optional[str] = None
+    url: Optional[str] = None
+    description: Optional[str] = None
+    amount_cents: Optional[dict] = None
+    deadline_ts: int = 0
+    recurring: str = "annual"
+    eligibility: dict = {}
+    application_burden: Optional[int] = None
+    prestige: Optional[int] = None
+    themes: list = []
+    alumni_circuit: list = []
+    warm_path: Optional[str] = None
+    source: str = "scrape"
+    verified_ts: int = 0
+    status: str = "needs_review"
+    created_ts: int
