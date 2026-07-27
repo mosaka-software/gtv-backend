@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import logging
 import os
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -78,7 +79,7 @@ def create_funding_profile(body: FundingProfileCreate):
     # fail the signup (the profile is saved with email_confirmed=false).
     try:
         token = _make_token(email)
-        confirm_url = f"{FRONTEND_URL}/funding/confirm?e={email}&t={token}"
+        confirm_url = f"{FRONTEND_URL}/funding/confirm?e={quote(email)}&t={token}"
         send_funding_confirmation_email(email, confirm_url)
     except Exception as exc:  # noqa: BLE001
         logger.warning("funding confirmation email failed for %s: %s", email, exc)
