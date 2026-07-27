@@ -9,13 +9,20 @@ import hashlib
 import hmac
 import logging
 import os
+import time
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from app.dependencies import db
-from app.schemas import FundingProfileCreate, FundingProfileResponse
+from app.schemas import (
+    FundingOpportunityCreate,
+    FundingOpportunityResponse,
+    FundingOpportunityUpdate,
+    FundingProfileCreate,
+    FundingProfileResponse,
+)
 from utils.email import send_funding_confirmation_email
 
 logger = logging.getLogger(__name__)
@@ -79,6 +86,8 @@ def create_funding_profile(body: FundingProfileCreate):
     # fail the signup (the profile is saved with email_confirmed=false).
     try:
         token = _make_token(email)
+        # URL-encode the email so '+' aliases (Gmail) survive the query string —
+        # a raw '+' decodes to a space on the other end and breaks token verification.
         confirm_url = f"{FRONTEND_URL}/funding/confirm?e={quote(email)}&t={token}"
         send_funding_confirmation_email(email, confirm_url)
     except Exception as exc:  # noqa: BLE001
@@ -135,3 +144,58 @@ def list_funding_profiles(request: Request, since_ts: int | None = None):
         return JSONResponse({"error": "Unauthorized"}, status_code=403)
     entries = db.funding_profiles.list_all(since_ts=since_ts)
     return [FundingProfileResponse(**vars(e)) for e in entries]
+
+
+# ---------------------------------------------------------------------------
+# Opportunities (dashboard-password) — the corpus review surface
+# ---------------------------------------------------------------------------
+
+
+@router.get("/funding/opportunities", response_model=list[FundingOpportunityResponse])
+def list_funding_opportunities(request: Request, status: str | None = None):
+    """List opportunities, optionally filtered by ?status= (needs_review|active|expired).
+    Requires dashboard password. This is both the review-page feed and the matcher's source."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    rows = db.funding_opportunities.list_filtered(status)
+    return [FundingOpportunityResponse(**vars(o)) for o in rows]
+
+
+@router.post("/funding/opportunities", status_code=201)
+def create_funding_opportunity(body: FundingOpportunityCreate, request: Request):
+    """Create an opportunity (hand-add or scout push). Always lands as needs_review —
+    verification is a separate, deliberate step. Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    fields = body.model_dump()
+    fields["status"] = "needs_review"
+    fields["verified_ts"] = 0
+    row = db.funding_opportunities.create(**fields)
+    return {"id": row.id}
+
+
+@router.put("/funding/opportunities/{opp_id}", response_model=FundingOpportunityResponse)
+def update_funding_opportunity(opp_id: int, body: FundingOpportunityUpdate, request: Request):
+    """Edit attributes and/or verify. Flipping status→active stamps verified_ts (making the
+    opportunity matchable) unless an explicit verified_ts is supplied. Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    existing = db.funding_opportunities.get_or_none(opp_id)
+    if not existing:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    fields = body.model_dump(exclude_unset=True)
+    if fields.get("status") == "active" and not fields.get("verified_ts"):
+        fields["verified_ts"] = int(time.time())
+    if not fields:
+        return FundingOpportunityResponse(**vars(existing))
+    updated = db.funding_opportunities.update(opp_id, **fields)
+    return FundingOpportunityResponse(**vars(updated))
+
+
+@router.delete("/funding/opportunities/{opp_id}")
+def delete_funding_opportunity(opp_id: int, request: Request):
+    """Delete an opportunity. Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    db.funding_opportunities.delete(opp_id)
+    return {"success": True}

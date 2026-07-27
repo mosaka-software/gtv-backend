@@ -101,3 +101,7 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT �
 | GET | `/funding/profiles/confirm` | Token (`e`,`t`) | funding | Confirm double-opt-in email |
 | PUT | `/funding/profiles/unsubscribe` | Token (`e`,`t`) | funding | Set status=unsubscribed |
 | DELETE | `/funding/profiles` | Token (`e`,`t`) | funding | Hard-delete on request (privacy promise) |
+| GET | `/funding/opportunities` | Dashboard PW | funding | List opportunities (optional `?status=needs_review\|active\|expired`); review-page feed + matcher source |
+| POST | `/funding/opportunities` | Dashboard PW | funding | Create opportunity (hand-add or scout push); always lands `needs_review` |
+| PUT | `/funding/opportunities/{id}` | Dashboard PW | funding | Edit attributes / verify — `status→active` stamps `verified_ts`, making it matchable |
+| DELETE | `/funding/opportunities/{id}` | Dashboard PW | funding | Delete an opportunity |

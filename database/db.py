@@ -823,6 +823,29 @@ class FundingProfilesRepository(BaseRepository):
         self._table.delete().eq("email", email).execute()
 
 
+class FundingOpportunitiesRepository(BaseRepository):
+    """funding_opportunities — the corpus the matcher scores against. Scouts upsert by url;
+    only Lani-verified rows (status='active', verified_ts>0) are matchable."""
+
+    def __init__(self, client):
+        super().__init__(client, "funding_opportunities")
+
+    def get_or_none(self, id):
+        result = self._table.select("*").eq("id", id).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def list_filtered(self, status: str | None = None):
+        query = self._table.select("*")
+        if status:
+            query = query.eq("status", status)
+        result = query.order("created_ts", desc=True).execute()
+        return _rows(result.data)
+
+    def upsert_by_url(self, **fields):
+        result = self._table.upsert(fields, on_conflict="url").execute()
+        return _row(result.data[0])
+
+
 class SupabaseDatabase:
     """Main database class. Instantiates Supabase client and all repositories."""
 
@@ -853,3 +876,4 @@ class SupabaseDatabase:
         self.creator_whitelist = CreatorWhitelistRepository(self.client)
         self.filmmaker_waitlist = FilmmakerWaitlistRepository(self.client)
         self.funding_profiles = FundingProfilesRepository(self.client)
+        self.funding_opportunities = FundingOpportunitiesRepository(self.client)
