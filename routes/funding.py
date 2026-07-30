@@ -17,6 +17,10 @@ from fastapi.responses import JSONResponse
 
 from app.dependencies import db
 from app.schemas import (
+    FundingCorrectionCreate,
+    FundingCorrectionResponse,
+    FundingMatchesBatch,
+    FundingMatchResponse,
     FundingOpportunityCreate,
     FundingOpportunityResponse,
     FundingOpportunityUpdate,
@@ -30,6 +34,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["funding"])
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+VALID_CORRECTION_ACTIONS = {"approve", "reject", "boost", "pin"}
 
 
 # ---------------------------------------------------------------------------
@@ -199,3 +204,57 @@ def delete_funding_opportunity(opp_id: int, request: Request):
         return JSONResponse({"error": "Unauthorized"}, status_code=403)
     db.funding_opportunities.delete(opp_id)
     return {"success": True}
+
+
+# ---------------------------------------------------------------------------
+# Matches + corrections (dashboard-password) — the learning loop
+# ---------------------------------------------------------------------------
+
+
+@router.post("/funding/matches", status_code=201)
+def push_funding_matches(body: FundingMatchesBatch, request: Request):
+    """Upsert a batch of proposed matches for a cycle (the matcher pushes here).
+    Upsert-by-(cycle, profile_id, opportunity_id) so re-running a cycle overwrites.
+    Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    rows = [{**m.model_dump(), "cycle": body.cycle} for m in body.matches]
+    saved = db.funding_matches.upsert_batch(rows)
+    return {"upserted": len(saved)}
+
+
+@router.get("/funding/matches", response_model=list[FundingMatchResponse])
+def list_funding_matches(request: Request, cycle: str | None = None):
+    """List proposed matches for review, for a cycle (defaults to the latest).
+    Requires dashboard password. Feeds the match-review dashboard."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    target = cycle or db.funding_matches.latest_cycle()
+    if not target:
+        return []
+    rows = db.funding_matches.list_by_cycle(target)
+    return [FundingMatchResponse(**vars(m)) for m in rows]
+
+
+@router.post("/funding/corrections", status_code=201)
+def create_funding_correction(body: FundingCorrectionCreate, request: Request):
+    """Record one correction (approve/reject/boost/pin + reason code). APPEND-ONLY —
+    this is the seed training corpus; never edited. Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    if body.action not in VALID_CORRECTION_ACTIONS:
+        return JSONResponse(
+            {"error": f"action must be one of {sorted(VALID_CORRECTION_ACTIONS)}"},
+            status_code=400,
+        )
+    row = db.funding_corrections.create(**body.model_dump())
+    return {"id": row.id}
+
+
+@router.get("/funding/corrections", response_model=list[FundingCorrectionResponse])
+def list_funding_corrections(request: Request, since_ts: int | None = None):
+    """Export corrections for rubric updates. Optional ?since_ts=. Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    rows = db.funding_corrections.list_since(since_ts=since_ts)
+    return [FundingCorrectionResponse(**vars(c)) for c in rows]

@@ -17,6 +17,8 @@ Migrations:
 - `migrations/005_analytics.sql` — creates `analytics_events` and `analytics_errors` tables for behavioral event logging and system error tracking
 - `migrations/010_funding_profiles.sql` — creates `funding_profiles` (Sow Fund Radar funding-newsletter intake; demographics consent-gated in their own column)
 - `migrations/011_funding_opportunities.sql` — creates `funding_opportunities` (the corpus the matcher scores against; rows are `needs_review` until Lani verifies)
+- `migrations/012_funding_rls.sql` — enables Row Level Security on `funding_profiles` + `funding_opportunities` (backend uses the service_role key, which bypasses RLS; locks out anon/authenticated)
+- `migrations/013_funding_matches_corrections.sql` — creates `funding_matches` (matcher output per cycle) + `funding_corrections` (append-only training log); RLS enabled
 
 ## Supabase Auth
 
@@ -63,6 +65,8 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | analytics_errors | id (bigint) | AnalyticsErrorsRepository | Client and server error log with optional stack_trace and endpoint |
 | funding_profiles | id (bigint) | FundingProfilesRepository | Sow Fund Radar intake. UNIQUE email (upsert key). `demographics` consent-gated in its own column, never in analytics, deletable. `status` active\|unsubscribed\|deleted |
 | funding_opportunities | id (bigint) | FundingOpportunitiesRepository | Corpus of grants/labs/competitions. UNIQUE url (scout upsert-by-url). Only `status='active'` + `verified_ts>0` is matchable; `needs_review` until Lani verifies |
+| funding_matches | id (bigint) | FundingMatchesRepository | Matcher output per cycle. UNIQUE(cycle, profile_id, opportunity_id) upsert; denormalized filmmaker/opportunity display fields for the review UI |
+| funding_corrections | id (bigint) | FundingCorrectionsRepository | APPEND-ONLY training log — Lani's approve/reject/boost/pin + reason_code. The seed of Dory's training corpus; never edited |
 
 ## Adding a New Table
 
