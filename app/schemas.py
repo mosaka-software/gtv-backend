@@ -565,3 +565,78 @@ class FundingOpportunityResponse(BaseModel):
     verified_ts: int = 0
     status: str = "needs_review"
     created_ts: int
+
+
+# ---------------------------------------------------------------------------
+# Funding matches + corrections (learning loop)
+# ---------------------------------------------------------------------------
+
+
+class FundingMatchIn(BaseModel):
+    profile_id: int
+    opportunity_id: int
+    filmmaker_name: Optional[str] = None
+    filmmaker_email: Optional[str] = None
+    opportunity_name: Optional[str] = None
+    opportunity_type: Optional[str] = None
+    score: float = 0.0
+    scores: dict = {}
+    breakdown: dict = {}
+    s5_justification: Optional[str] = None
+    s5_model_scored: bool = False
+    rubric_version: Optional[str] = None
+    flags: list = []
+
+
+class FundingMatchesBatch(BaseModel):
+    cycle: str
+    matches: list[FundingMatchIn]
+
+
+class FundingMatchResponse(BaseModel):
+    id: int
+    cycle: str
+    profile_id: int
+    opportunity_id: int
+    filmmaker_name: Optional[str] = None
+    filmmaker_email: Optional[str] = None
+    opportunity_name: Optional[str] = None
+    opportunity_type: Optional[str] = None
+    score: float = 0.0
+    scores: dict = {}
+    breakdown: dict = {}
+    s5_justification: Optional[str] = None
+    s5_model_scored: bool = False
+    rubric_version: Optional[str] = None
+    flags: list = []
+    created_ts: int
+
+
+class FundingCorrectionCreate(BaseModel):
+    profile_id: int
+    opportunity_id: int
+    action: str                                  # approve|reject|boost|pin
+    cycle: Optional[str] = None
+    match_id: Optional[int] = None
+    reason_code: Optional[str] = None
+    note: Optional[str] = None
+    score: Optional[float] = None
+    scores: Optional[dict] = None
+    breakdown: Optional[dict] = None
+    rubric_version: Optional[str] = None
+
+
+class FundingCorrectionResponse(BaseModel):
+    id: int
+    cycle: Optional[str] = None
+    match_id: Optional[int] = None
+    profile_id: int
+    opportunity_id: int
+    action: str
+    reason_code: Optional[str] = None
+    note: Optional[str] = None
+    score: Optional[float] = None
+    scores: Optional[dict] = None
+    breakdown: Optional[dict] = None
+    rubric_version: Optional[str] = None
+    created_ts: int

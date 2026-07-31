@@ -202,3 +202,92 @@ class TestFundingOpportunities:
         r = client.delete("/funding/opportunities/5", headers=DASH)
         assert r.status_code == 200
         mock_db.funding_opportunities.delete.assert_called_once_with(5)
+
+
+MATCH_IN = {
+    "profile_id": 1, "opportunity_id": 5, "score": 0.88,
+    "scores": {"s1_project_stage_precision": 1.0}, "breakdown": {"s1_project_stage_precision": 0.2},
+    "rubric_version": "v001",
+}
+
+
+def _match_ns(ns, **over):
+    base = dict(id=1, cycle="2026-07-15", profile_id=1, opportunity_id=5,
+                filmmaker_name="Maya", filmmaker_email="maya@x.com",
+                opportunity_name="Firelight", opportunity_type="grant",
+                score=0.88, scores={}, breakdown={}, s5_justification=None,
+                s5_model_scored=False, rubric_version="v001", flags=[], created_ts=1)
+    base.update(over)
+    return ns(**base)
+
+
+class TestFundingMatches:
+    def test_push_requires_password(self, client, mock_db):
+        r = client.post("/funding/matches", json={"cycle": "2026-07-15", "matches": [MATCH_IN]})
+        assert r.status_code == 403
+
+    def test_push_upserts_batch_with_cycle_stamped(self, client, mock_db, ns):
+        mock_db.funding_matches.upsert_batch.return_value = [ns(id=1), ns(id=2)]
+        body = {"cycle": "2026-07-15", "matches": [MATCH_IN, dict(MATCH_IN, opportunity_id=6)]}
+        r = client.post("/funding/matches", json=body, headers=DASH)
+        assert r.status_code == 201 and r.json()["upserted"] == 2
+        args, _ = mock_db.funding_matches.upsert_batch.call_args
+        rows = args[0]
+        assert len(rows) == 2 and all(row["cycle"] == "2026-07-15" for row in rows)
+
+    def test_list_requires_password(self, client, mock_db):
+        assert client.get("/funding/matches").status_code == 403
+
+    def test_list_by_cycle(self, client, mock_db, ns):
+        mock_db.funding_matches.list_by_cycle.return_value = [_match_ns(ns)]
+        r = client.get("/funding/matches?cycle=2026-07-15", headers=DASH)
+        assert r.status_code == 200 and r.json()[0]["profile_id"] == 1
+        mock_db.funding_matches.list_by_cycle.assert_called_once_with("2026-07-15")
+
+    def test_list_defaults_to_latest_cycle(self, client, mock_db, ns):
+        mock_db.funding_matches.latest_cycle.return_value = "2026-08-01"
+        mock_db.funding_matches.list_by_cycle.return_value = []
+        r = client.get("/funding/matches", headers=DASH)
+        assert r.status_code == 200
+        mock_db.funding_matches.list_by_cycle.assert_called_once_with("2026-08-01")
+
+    def test_list_no_cycles_returns_empty(self, client, mock_db):
+        mock_db.funding_matches.latest_cycle.return_value = None
+        r = client.get("/funding/matches", headers=DASH)
+        assert r.status_code == 200 and r.json() == []
+
+
+def _corr_ns(ns, **over):
+    base = dict(id=1, cycle="2026-07-15", match_id=1, profile_id=1, opportunity_id=5,
+                action="approve", reason_code=None, note=None, score=0.88, scores={},
+                breakdown={}, rubric_version="v001", created_ts=1)
+    base.update(over)
+    return ns(**base)
+
+
+class TestFundingCorrections:
+    def test_create_requires_password(self, client, mock_db):
+        r = client.post("/funding/corrections", json={"profile_id": 1, "opportunity_id": 5, "action": "approve"})
+        assert r.status_code == 403
+
+    def test_create_appends(self, client, mock_db, ns):
+        mock_db.funding_corrections.create.return_value = ns(id=9)
+        body = {"profile_id": 1, "opportunity_id": 5, "action": "reject",
+                "reason_code": "theme_miss", "cycle": "2026-07-15"}
+        r = client.post("/funding/corrections", json=body, headers=DASH)
+        assert r.status_code == 201 and r.json()["id"] == 9
+        _, kwargs = mock_db.funding_corrections.create.call_args
+        assert kwargs["action"] == "reject" and kwargs["reason_code"] == "theme_miss"
+
+    def test_invalid_action_rejected_400(self, client, mock_db):
+        r = client.post("/funding/corrections",
+                        json={"profile_id": 1, "opportunity_id": 5, "action": "maybe"}, headers=DASH)
+        assert r.status_code == 400
+        mock_db.funding_corrections.create.assert_not_called()
+
+    def test_list_requires_password_then_returns(self, client, mock_db, ns):
+        assert client.get("/funding/corrections").status_code == 403
+        mock_db.funding_corrections.list_since.return_value = [_corr_ns(ns)]
+        r = client.get("/funding/corrections?since_ts=100", headers=DASH)
+        assert r.status_code == 200 and r.json()[0]["action"] == "approve"
+        mock_db.funding_corrections.list_since.assert_called_once_with(since_ts=100)

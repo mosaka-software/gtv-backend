@@ -846,6 +846,48 @@ class FundingOpportunitiesRepository(BaseRepository):
         return _row(result.data[0])
 
 
+class FundingMatchesRepository(BaseRepository):
+    """funding_matches — matcher output per cycle. Upsert-by-(cycle, profile, opportunity)
+    so a re-run of a cycle overwrites rather than duplicates."""
+
+    def __init__(self, client):
+        super().__init__(client, "funding_matches")
+
+    def upsert_batch(self, rows: list[dict]):
+        if not rows:
+            return []
+        result = self._table.upsert(
+            rows, on_conflict="cycle,profile_id,opportunity_id"
+        ).execute()
+        return _rows(result.data)
+
+    def list_by_cycle(self, cycle: str):
+        result = (
+            self._table.select("*").eq("cycle", cycle).order("score", desc=True).execute()
+        )
+        return _rows(result.data)
+
+    def latest_cycle(self):
+        result = (
+            self._table.select("cycle").order("created_ts", desc=True).limit(1).execute()
+        )
+        return result.data[0]["cycle"] if result.data else None
+
+
+class FundingCorrectionsRepository(BaseRepository):
+    """funding_corrections — APPEND-ONLY training log (DESIGN §6). Never edit history."""
+
+    def __init__(self, client):
+        super().__init__(client, "funding_corrections")
+
+    def list_since(self, since_ts: int | None = None):
+        query = self._table.select("*")
+        if since_ts:
+            query = query.gte("created_ts", since_ts)
+        result = query.order("created_ts", desc=False).execute()
+        return _rows(result.data)
+
+
 class SupabaseDatabase:
     """Main database class. Instantiates Supabase client and all repositories."""
 
@@ -877,3 +919,5 @@ class SupabaseDatabase:
         self.filmmaker_waitlist = FilmmakerWaitlistRepository(self.client)
         self.funding_profiles = FundingProfilesRepository(self.client)
         self.funding_opportunities = FundingOpportunitiesRepository(self.client)
+        self.funding_matches = FundingMatchesRepository(self.client)
+        self.funding_corrections = FundingCorrectionsRepository(self.client)
