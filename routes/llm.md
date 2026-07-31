@@ -105,3 +105,7 @@ Identity (`owner_id`, `customer_id`, `user_id`) is always derived from the JWT �
 | POST | `/funding/opportunities` | Dashboard PW | funding | Create opportunity (hand-add or scout push); always lands `needs_review` |
 | PUT | `/funding/opportunities/{id}` | Dashboard PW | funding | Edit attributes / verify — `status→active` stamps `verified_ts`, making it matchable |
 | DELETE | `/funding/opportunities/{id}` | Dashboard PW | funding | Delete an opportunity |
+| POST | `/funding/matches` | Dashboard PW | funding | Upsert a batch of proposed matches for a cycle (matcher push; upsert by cycle+profile+opportunity) |
+| GET | `/funding/matches` | Dashboard PW | funding | List matches for review (`?cycle=`, defaults to the latest cycle) |
+| POST | `/funding/corrections` | Dashboard PW | funding | Append one correction (approve/reject/boost/pin + reason_code); **append-only** training log |
+| GET | `/funding/corrections` | Dashboard PW | funding | Export corrections for rubric updates (`?since_ts=`) |
