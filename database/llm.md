@@ -19,6 +19,7 @@ Migrations:
 - `migrations/011_funding_opportunities.sql` — creates `funding_opportunities` (the corpus the matcher scores against; rows are `needs_review` until Lani verifies)
 - `migrations/012_funding_rls.sql` — enables Row Level Security on `funding_profiles` + `funding_opportunities` (backend uses the service_role key, which bypasses RLS; locks out anon/authenticated)
 - `migrations/013_funding_matches_corrections.sql` — creates `funding_matches` (matcher output per cycle) + `funding_corrections` (append-only training log); RLS enabled
+- `migrations/014_funding_drafts.sql` — creates `funding_drafts` (one newsletter issue per cycle×filmmaker; doubles as the send log — status draft→sent|failed|skipped, and `opportunity_ids` is the matcher's repeat-filter source); RLS enabled
 
 ## Supabase Auth
 
@@ -67,6 +68,7 @@ Access pattern: `db.profiles.get(user_id)`, `db.series.list_by_owner(owner_id)`,
 | funding_opportunities | id (bigint) | FundingOpportunitiesRepository | Corpus of grants/labs/competitions. UNIQUE url (scout upsert-by-url). Only `status='active'` + `verified_ts>0` is matchable; `needs_review` until Lani verifies |
 | funding_matches | id (bigint) | FundingMatchesRepository | Matcher output per cycle. UNIQUE(cycle, profile_id, opportunity_id) upsert; denormalized filmmaker/opportunity display fields for the review UI |
 | funding_corrections | id (bigint) | FundingCorrectionsRepository | APPEND-ONLY training log — Lani's approve/reject/boost/pin + reason_code. The seed of Dory's training corpus; never edited |
+| funding_drafts | id (bigint) | FundingDraftsRepository | One rendered newsletter issue per (cycle, filmmaker). UNIQUE(cycle, profile_id) upsert. Doubles as the send log: `status` draft\|sent\|failed\|skipped, `provider_id` = Resend id, `opportunity_ids` = what went out (repeat-filter source). Built from APPROVED corrections; send defaults to dry-run |
 
 ## Adding a New Table
 

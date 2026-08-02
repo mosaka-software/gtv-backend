@@ -10,6 +10,7 @@ import hmac
 import logging
 import os
 import time
+from collections import defaultdict
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
@@ -17,8 +18,11 @@ from fastapi.responses import JSONResponse
 
 from app.dependencies import db
 from app.schemas import (
+    FundingBuildResponse,
     FundingCorrectionCreate,
     FundingCorrectionResponse,
+    FundingDraftResponse,
+    FundingDraftSummary,
     FundingMatchesBatch,
     FundingMatchResponse,
     FundingOpportunityCreate,
@@ -26,8 +30,13 @@ from app.schemas import (
     FundingOpportunityUpdate,
     FundingProfileCreate,
     FundingProfileResponse,
+    FundingSendRequest,
+    FundingSendResponse,
+    FundingSentPair,
 )
-from utils.email import send_funding_confirmation_email
+from utils.email import send_funding_confirmation_email, send_funding_issue_email
+from utils.funding_render import render_issue
+from utils.slack import post_to_slack
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +44,10 @@ router = APIRouter(tags=["funding"])
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 VALID_CORRECTION_ACTIONS = {"approve", "reject", "boost", "pin"}
+# Corrections that mean "include this opportunity in the filmmaker's issue".
+APPROVE_ACTIONS = {"approve", "boost", "pin"}
+# Ordering within an issue: pinned first, then boosted, then plain approvals.
+_ACTION_RANK = {"pin": 0, "boost": 1, "approve": 2}
 
 
 # ---------------------------------------------------------------------------
@@ -258,3 +271,163 @@ def list_funding_corrections(request: Request, since_ts: int | None = None):
         return JSONResponse({"error": "Unauthorized"}, status_code=403)
     rows = db.funding_corrections.list_since(since_ts=since_ts)
     return [FundingCorrectionResponse(**vars(c)) for c in rows]
+
+
+# ---------------------------------------------------------------------------
+# Drafts + send (dashboard-password) — delivery
+# ---------------------------------------------------------------------------
+
+
+def _get_profile(profile_id: int):
+    try:
+        return db.funding_profiles.get(profile_id)
+    except (IndexError, KeyError):
+        return None
+
+
+def _approved_by_profile(cycle: str) -> dict[int, list]:
+    """Reduce a cycle's append-only corrections to each filmmaker's current approved picks.
+    Last action per (profile, opportunity) wins; keep only approve/boost/pin; order pinned →
+    boosted → approved, then by score desc."""
+    latest = {}
+    for c in db.funding_corrections.list_by_cycle(cycle):        # chronological
+        latest[(c.profile_id, c.opportunity_id)] = c
+    by_profile: dict[int, list] = defaultdict(list)
+    for c in latest.values():
+        if c.action in APPROVE_ACTIONS:
+            by_profile[c.profile_id].append(c)
+    for corrs in by_profile.values():
+        corrs.sort(key=lambda c: (_ACTION_RANK.get(c.action, 3), -(c.score or 0.0)))
+    return by_profile
+
+
+@router.post("/funding/drafts/build", response_model=FundingBuildResponse)
+def build_funding_drafts(request: Request, cycle: str):
+    """Build one newsletter issue per filmmaker from a cycle's APPROVED corrections, rendered to
+    HTML for review. Upsert-by-(cycle, profile) so re-building refreshes. Already-sent issues are
+    left untouched (never un-sends). Requires dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+
+    already_sent = {
+        d.profile_id for d in db.funding_drafts.list_by_cycle(cycle) if d.status == "sent"
+    }
+    by_profile = _approved_by_profile(cycle)
+
+    built, total_opps, summaries = 0, 0, []
+    for profile_id, corrs in by_profile.items():
+        if profile_id in already_sent:
+            continue                                             # don't clobber a sent issue
+        profile = _get_profile(profile_id)
+        if profile is None or profile.status in ("unsubscribed", "deleted"):
+            continue                                             # nothing to send them
+        opps = [db.funding_opportunities.get_or_none(c.opportunity_id) for c in corrs]
+        opps = [o for o in opps if o is not None]
+        if not opps:
+            continue
+        token = _make_token(profile.email)
+        unsub_url = f"{FRONTEND_URL}/funding/unsubscribe?e={quote(profile.email)}&t={token}"
+        subject, html = render_issue(vars(profile), [vars(o) for o in opps], unsubscribe_url=unsub_url)
+        db.funding_drafts.upsert_issue(
+            cycle=cycle,
+            profile_id=profile_id,
+            email=profile.email,
+            filmmaker_name=getattr(profile, "name", None),
+            subject=subject,
+            html=html,
+            opportunity_ids=[o.id for o in opps],
+            status="draft",
+            provider_id=None,
+            error=None,
+            sent_ts=None,
+        )
+        built += 1
+        total_opps += len(opps)
+        summaries.append(FundingDraftSummary(
+            profile_id=profile_id, email=profile.email,
+            filmmaker_name=getattr(profile, "name", None), subject=subject,
+            opportunity_count=len(opps), status="draft",
+        ))
+    return FundingBuildResponse(
+        cycle=cycle, built=built, total_opportunities=total_opps, issues=summaries,
+    )
+
+
+@router.get("/funding/drafts", response_model=list[FundingDraftResponse])
+def list_funding_drafts(request: Request, cycle: str):
+    """List built issues for a cycle (includes rendered html for preview). Dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    rows = db.funding_drafts.list_by_cycle(cycle)
+    return [FundingDraftResponse(**vars(d)) for d in rows]
+
+
+@router.post("/funding/drafts/send", response_model=FundingSendResponse)
+def send_funding_drafts(body: FundingSendRequest, request: Request):
+    """Send a cycle's draft issues. DEFAULTS TO DRY-RUN — it reports what would send and changes
+    nothing until called with dry_run=false. Only confirmed, active filmmakers receive mail;
+    everyone else is skipped. A single Slack summary fires on a real send. Dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+
+    drafts = db.funding_drafts.list_sendable(body.cycle)         # status='draft' only
+    now = int(time.time())
+    sent = skipped = failed = 0
+    summaries = []
+    for d in drafts:
+        profile = _get_profile(d.profile_id)
+        sendable = profile is not None and profile.status == "active" and profile.email_confirmed
+        if not sendable:
+            skipped += 1
+            if not body.dry_run:
+                db.funding_drafts.mark(d.id, status="skipped", error="not_confirmed_or_inactive")
+            summaries.append(FundingDraftSummary(
+                profile_id=d.profile_id, email=d.email, filmmaker_name=d.filmmaker_name,
+                subject=d.subject, opportunity_count=len(d.opportunity_ids or []), status="skipped",
+            ))
+            continue
+        if body.dry_run:
+            sent += 1
+            summaries.append(FundingDraftSummary(
+                profile_id=d.profile_id, email=d.email, filmmaker_name=d.filmmaker_name,
+                subject=d.subject, opportunity_count=len(d.opportunity_ids or []), status="would_send",
+            ))
+            continue
+        try:
+            provider_id = send_funding_issue_email(d.email, d.subject, d.html)
+            db.funding_drafts.mark(d.id, status="sent", provider_id=provider_id, sent_ts=now, error=None)
+            sent += 1
+            status = "sent"
+        except Exception as exc:  # noqa: BLE001 — one bad send must not abort the batch
+            logger.warning("funding issue send failed for %s: %s", d.email, exc)
+            db.funding_drafts.mark(d.id, status="failed", error=str(exc)[:400])
+            failed += 1
+            status = "failed"
+        summaries.append(FundingDraftSummary(
+            profile_id=d.profile_id, email=d.email, filmmaker_name=d.filmmaker_name,
+            subject=d.subject, opportunity_count=len(d.opportunity_ids or []), status=status,
+        ))
+
+    if not body.dry_run:
+        post_to_slack(
+            f"Sow Fund Radar — cycle {body.cycle}: sent {sent}, skipped {skipped} (unconfirmed/"
+            f"inactive), failed {failed}.",
+            webhook_url=os.getenv("SLACK_FUNDING_WEBHOOK_URL"),
+        )
+    return FundingSendResponse(
+        cycle=body.cycle, dry_run=body.dry_run,
+        sent=sent, skipped=skipped, failed=failed, issues=summaries,
+    )
+
+
+@router.get("/funding/sent-pairs", response_model=list[FundingSentPair])
+def list_funding_sent_pairs(request: Request):
+    """Every (profile_id, opportunity_id) already delivered — the matcher's repeat filter reads
+    this so a filmmaker never gets the same opportunity twice. Dashboard password."""
+    if not _verify_dashboard_password(request):
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    pairs = []
+    for d in db.funding_drafts.list_sent():
+        for oid in (d.opportunity_ids or []):
+            pairs.append(FundingSentPair(profile_id=d.profile_id, opportunity_id=oid))
+    return pairs

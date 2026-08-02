@@ -640,3 +640,60 @@ class FundingCorrectionResponse(BaseModel):
     breakdown: Optional[dict] = None
     rubric_version: Optional[str] = None
     created_ts: int
+
+
+# ---------------------------------------------------------------------------
+# Funding drafts + send (delivery)
+# ---------------------------------------------------------------------------
+
+
+class FundingDraftResponse(BaseModel):
+    id: int
+    cycle: str
+    profile_id: int
+    email: str
+    filmmaker_name: Optional[str] = None
+    subject: str
+    html: str
+    opportunity_ids: list = []
+    status: str = "draft"
+    provider_id: Optional[str] = None
+    error: Optional[str] = None
+    sent_ts: Optional[int] = None
+    created_ts: int
+
+
+class FundingDraftSummary(BaseModel):
+    """Lightweight per-issue summary (no html) for build/send reports."""
+    profile_id: int
+    email: str
+    filmmaker_name: Optional[str] = None
+    subject: str
+    opportunity_count: int
+    status: str
+
+
+class FundingBuildResponse(BaseModel):
+    cycle: str
+    built: int
+    total_opportunities: int
+    issues: list[FundingDraftSummary] = []
+
+
+class FundingSendRequest(BaseModel):
+    cycle: str
+    dry_run: bool = True                             # SAFE DEFAULT: never blast without opting in
+
+
+class FundingSendResponse(BaseModel):
+    cycle: str
+    dry_run: bool
+    sent: int
+    skipped: int
+    failed: int
+    issues: list[FundingDraftSummary] = []
+
+
+class FundingSentPair(BaseModel):
+    profile_id: int
+    opportunity_id: int
