@@ -83,6 +83,21 @@ def send_funding_confirmation_email(to_email: str, confirm_url: str):
     })
 
 
+def send_funding_issue_email(to_email: str, subject: str, html: str) -> str | None:
+    """Send one pre-rendered Sow Fund Radar issue. Returns the Resend message id
+    (for the send log) or None if the provider didn't return one. Raises on transport
+    failure so the caller can mark the draft failed and keep going."""
+    resp = _client().Emails.send({
+        "from": _FROM,
+        "to": to_email,
+        "subject": subject,
+        "html": html,
+    })
+    if isinstance(resp, dict):
+        return resp.get("id")
+    return getattr(resp, "id", None)
+
+
 def send_video_failed_email(to_email: str, video_title: str):
     _client().Emails.send({
         "from": _FROM,

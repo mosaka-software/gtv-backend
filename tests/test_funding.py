@@ -291,3 +291,165 @@ class TestFundingCorrections:
         r = client.get("/funding/corrections?since_ts=100", headers=DASH)
         assert r.status_code == 200 and r.json()[0]["action"] == "approve"
         mock_db.funding_corrections.list_since.assert_called_once_with(since_ts=100)
+
+
+# ---------------------------------------------------------------------------
+# Drafts + send (delivery)
+# ---------------------------------------------------------------------------
+
+
+def _draft_ns(ns, **over):
+    base = dict(id=1, cycle="2026-07-15", profile_id=1, email="a@x.com", filmmaker_name="Ada",
+                subject="s", html="<html></html>", opportunity_ids=[5], status="draft",
+                provider_id=None, error=None, sent_ts=None, created_ts=1)
+    base.update(over)
+    return ns(**base)
+
+
+def _profile_ns(ns, **over):
+    base = dict(id=1, email="a@x.com", name="Ada", status="active", email_confirmed=True)
+    base.update(over)
+    return ns(**base)
+
+
+class TestFundingDraftsBuild:
+    def test_build_requires_password(self, client, mock_db):
+        assert client.post("/funding/drafts/build?cycle=2026-07-15").status_code == 403
+
+    def test_build_groups_approved_orders_and_skips_rejected(self, client, mock_db, ns):
+        # opp5 approve, opp6 reject (excluded), opp7 boost, opp8 pin — latest action wins.
+        corr = [
+            _corr_ns(ns, profile_id=1, opportunity_id=5, action="approve", score=0.9),
+            _corr_ns(ns, profile_id=1, opportunity_id=6, action="reject", score=0.5),
+            _corr_ns(ns, profile_id=1, opportunity_id=7, action="boost", score=0.7),
+            _corr_ns(ns, profile_id=1, opportunity_id=8, action="pin", score=0.6),
+        ]
+        mock_db.funding_corrections.list_by_cycle.return_value = corr
+        mock_db.funding_drafts.list_by_cycle.return_value = []            # nothing sent yet
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns)
+        opp_by_id = {oid: _opp_ns(ns, id=oid, name=f"Opp{oid}", url="https://e/x") for oid in (5, 7, 8)}
+        mock_db.funding_opportunities.get_or_none.side_effect = lambda oid: opp_by_id.get(oid)
+
+        r = client.post("/funding/drafts/build?cycle=2026-07-15", headers=DASH)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["built"] == 1 and data["total_opportunities"] == 3   # opp6 reject excluded
+        _, kwargs = mock_db.funding_drafts.upsert_issue.call_args
+        assert kwargs["opportunity_ids"] == [8, 7, 5]                     # pin, boost, approve
+        assert kwargs["status"] == "draft"
+
+    def test_build_skips_already_sent_issue(self, client, mock_db, ns):
+        mock_db.funding_corrections.list_by_cycle.return_value = [
+            _corr_ns(ns, profile_id=1, opportunity_id=5, action="approve")
+        ]
+        mock_db.funding_drafts.list_by_cycle.return_value = [_draft_ns(ns, profile_id=1, status="sent")]
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns)
+        mock_db.funding_opportunities.get_or_none.return_value = _opp_ns(ns, id=5)
+        r = client.post("/funding/drafts/build?cycle=2026-07-15", headers=DASH)
+        assert r.status_code == 200 and r.json()["built"] == 0
+        mock_db.funding_drafts.upsert_issue.assert_not_called()
+
+    def test_build_skips_unsubscribed_profile(self, client, mock_db, ns):
+        mock_db.funding_corrections.list_by_cycle.return_value = [
+            _corr_ns(ns, profile_id=1, opportunity_id=5, action="approve")
+        ]
+        mock_db.funding_drafts.list_by_cycle.return_value = []
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns, status="unsubscribed")
+        mock_db.funding_opportunities.get_or_none.return_value = _opp_ns(ns, id=5)
+        r = client.post("/funding/drafts/build?cycle=2026-07-15", headers=DASH)
+        assert r.json()["built"] == 0
+        mock_db.funding_drafts.upsert_issue.assert_not_called()
+
+
+class TestFundingDraftsList:
+    def test_list_requires_password(self, client, mock_db):
+        assert client.get("/funding/drafts?cycle=2026-07-15").status_code == 403
+
+    def test_list_returns_drafts(self, client, mock_db, ns):
+        mock_db.funding_drafts.list_by_cycle.return_value = [_draft_ns(ns, subject="hello")]
+        r = client.get("/funding/drafts?cycle=2026-07-15", headers=DASH)
+        assert r.status_code == 200 and r.json()[0]["subject"] == "hello"
+
+
+class TestFundingDraftsSend:
+    def test_send_requires_password(self, client, mock_db):
+        assert client.post("/funding/drafts/send", json={"cycle": "2026-07-15"}).status_code == 403
+
+    def test_dry_run_is_default_and_sends_nothing(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_drafts.list_sendable.return_value = [_draft_ns(ns)]
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns)
+        with patch.object(F, "send_funding_issue_email") as send_mock, \
+             patch.object(F, "post_to_slack") as slack_mock:
+            r = client.post("/funding/drafts/send", json={"cycle": "2026-07-15"}, headers=DASH)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["dry_run"] is True and data["sent"] == 1
+        assert data["issues"][0]["status"] == "would_send"
+        send_mock.assert_not_called()
+        slack_mock.assert_not_called()
+        mock_db.funding_drafts.mark.assert_not_called()
+
+    def test_real_send_marks_sent_and_alerts(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_drafts.list_sendable.return_value = [_draft_ns(ns)]
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns)
+        with patch.object(F, "send_funding_issue_email", return_value="resend-123") as send_mock, \
+             patch.object(F, "post_to_slack") as slack_mock:
+            r = client.post("/funding/drafts/send",
+                            json={"cycle": "2026-07-15", "dry_run": False}, headers=DASH)
+        data = r.json()
+        assert data["dry_run"] is False and data["sent"] == 1 and data["failed"] == 0
+        send_mock.assert_called_once()
+        _, kwargs = mock_db.funding_drafts.mark.call_args
+        assert kwargs["status"] == "sent" and kwargs["provider_id"] == "resend-123"
+        slack_mock.assert_called_once()
+
+    def test_send_skips_unconfirmed(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_drafts.list_sendable.return_value = [_draft_ns(ns)]
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns, email_confirmed=False)
+        with patch.object(F, "send_funding_issue_email") as send_mock, \
+             patch.object(F, "post_to_slack"):
+            r = client.post("/funding/drafts/send",
+                            json={"cycle": "2026-07-15", "dry_run": False}, headers=DASH)
+        data = r.json()
+        assert data["skipped"] == 1 and data["sent"] == 0
+        send_mock.assert_not_called()
+        _, kwargs = mock_db.funding_drafts.mark.call_args
+        assert kwargs["status"] == "skipped"
+
+    def test_send_failure_marks_failed(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_drafts.list_sendable.return_value = [_draft_ns(ns)]
+        mock_db.funding_profiles.get.return_value = _profile_ns(ns)
+        with patch.object(F, "send_funding_issue_email", side_effect=RuntimeError("resend down")), \
+             patch.object(F, "post_to_slack"):
+            r = client.post("/funding/drafts/send",
+                            json={"cycle": "2026-07-15", "dry_run": False}, headers=DASH)
+        data = r.json()
+        assert data["failed"] == 1 and data["sent"] == 0
+        _, kwargs = mock_db.funding_drafts.mark.call_args
+        assert kwargs["status"] == "failed" and "resend down" in kwargs["error"]
+
+
+class TestFundingSentPairs:
+    def test_requires_password(self, client, mock_db):
+        assert client.get("/funding/sent-pairs").status_code == 403
+
+    def test_expands_opportunity_ids(self, client, mock_db, ns):
+        mock_db.funding_drafts.list_sent.return_value = [
+            _draft_ns(ns, profile_id=1, opportunity_ids=[5, 7]),
+            _draft_ns(ns, profile_id=2, opportunity_ids=[9]),
+        ]
+        r = client.get("/funding/sent-pairs", headers=DASH)
+        assert r.status_code == 200
+        pairs = r.json()
+        assert {"profile_id": 1, "opportunity_id": 5} in pairs
+        assert {"profile_id": 1, "opportunity_id": 7} in pairs
+        assert {"profile_id": 2, "opportunity_id": 9} in pairs
+        assert len(pairs) == 3

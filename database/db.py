@@ -887,6 +887,51 @@ class FundingCorrectionsRepository(BaseRepository):
         result = query.order("created_ts", desc=False).execute()
         return _rows(result.data)
 
+    def list_by_cycle(self, cycle: str):
+        """Chronological corrections for a cycle. Append-only, so the LAST action for a
+        (profile, opportunity) is the current decision (the draft builder reduces on this)."""
+        result = (
+            self._table.select("*").eq("cycle", cycle).order("created_ts", desc=False).execute()
+        )
+        return _rows(result.data)
+
+
+class FundingDraftsRepository(BaseRepository):
+    """funding_drafts — one row per (cycle, filmmaker) newsletter issue. Also the send log:
+    status walks draft -> sent|failed|skipped, and opportunity_ids is the repeat-filter source."""
+
+    def __init__(self, client):
+        super().__init__(client, "funding_drafts")
+
+    def upsert_issue(self, **fields):
+        """Upsert one issue by (cycle, profile_id) so re-building a cycle refreshes rather
+        than duplicates. Resets a previously-built (not yet sent) issue back to draft."""
+        result = self._table.upsert(fields, on_conflict="cycle,profile_id").execute()
+        return _row(result.data[0]) if result.data else None
+
+    def list_by_cycle(self, cycle: str):
+        result = (
+            self._table.select("*").eq("cycle", cycle).order("profile_id", desc=False).execute()
+        )
+        return _rows(result.data)
+
+    def list_sendable(self, cycle: str):
+        """Issues in a cycle still awaiting send (status='draft')."""
+        result = (
+            self._table.select("*").eq("cycle", cycle).eq("status", "draft").execute()
+        )
+        return _rows(result.data)
+
+    def mark(self, draft_id, **fields):
+        """Update send-state fields (status/provider_id/error/sent_ts) on one issue."""
+        result = self._table.update(fields).eq("id", draft_id).execute()
+        return _row(result.data[0]) if result.data else None
+
+    def list_sent(self):
+        """All issues that actually went out — powers the matcher's repeat filter."""
+        result = self._table.select("*").eq("status", "sent").execute()
+        return _rows(result.data)
+
 
 class SupabaseDatabase:
     """Main database class. Instantiates Supabase client and all repositories."""
@@ -921,3 +966,4 @@ class SupabaseDatabase:
         self.funding_opportunities = FundingOpportunitiesRepository(self.client)
         self.funding_matches = FundingMatchesRepository(self.client)
         self.funding_corrections = FundingCorrectionsRepository(self.client)
+        self.funding_drafts = FundingDraftsRepository(self.client)
