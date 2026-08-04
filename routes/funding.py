@@ -309,6 +309,7 @@ def build_funding_drafts(request: Request, cycle: str):
     if not _verify_dashboard_password(request):
         return JSONResponse({"error": "Unauthorized"}, status_code=403)
 
+    now = int(time.time())
     already_sent = {
         d.profile_id for d in db.funding_drafts.list_by_cycle(cycle) if d.status == "sent"
     }
@@ -327,7 +328,9 @@ def build_funding_drafts(request: Request, cycle: str):
             continue
         token = _make_token(profile.email)
         unsub_url = f"{FRONTEND_URL}/funding/unsubscribe?e={quote(profile.email)}&t={token}"
-        subject, html = render_issue(vars(profile), [vars(o) for o in opps], unsubscribe_url=unsub_url)
+        subject, html = render_issue(
+            vars(profile), [vars(o) for o in opps], unsubscribe_url=unsub_url, now=now,
+        )
         db.funding_drafts.upsert_issue(
             cycle=cycle,
             profile_id=profile_id,
