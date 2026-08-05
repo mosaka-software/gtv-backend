@@ -453,3 +453,35 @@ class TestFundingSentPairs:
         assert {"profile_id": 1, "opportunity_id": 7} in pairs
         assert {"profile_id": 2, "opportunity_id": 9} in pairs
         assert len(pairs) == 3
+
+
+# ---------------------------------------------------------------------------
+# Runway signal (advisory)
+# ---------------------------------------------------------------------------
+
+
+class TestRunwaySignal:
+    def test_category_buckets(self):
+        from utils.runway import runway_category
+        NOW, DAY = 1_760_000_000, 86400
+        assert runway_category(NOW + 40 * DAY, 5, "annual", NOW) == "tight"     # 40 < 50
+        assert runway_category(NOW + 60 * DAY, 5, "annual", NOW) == "moderate"  # 50 <= 60 < 100
+        assert runway_category(NOW + 120 * DAY, 5, "annual", NOW) == "ample"    # >= 100
+        assert runway_category(0, 3, "rolling", NOW) == "rolling"
+        assert runway_category(NOW - DAY, 3, "annual", NOW) == "expired"
+        assert runway_category(0, 3, "annual", NOW) is None                     # non-rolling, no deadline
+
+    def test_email_shows_runway_badge(self):
+        from utils.funding_render import render_issue
+        NOW, DAY = 1_760_000_000, 86400
+        opp = {"name": "Tight Fund", "type": "grant", "url": "https://e/x",
+               "deadline_ts": NOW + 10 * DAY, "recurring": "annual", "application_burden": 3}
+        _, html = render_issue({"name": "Ada", "email": "a@x.com"}, [opp], now=NOW)
+        assert "Tight timeline" in html   # 10 days left, wants 30 -> tight badge rendered
+
+    def test_email_no_badge_when_now_zero(self):
+        from utils.funding_render import render_issue
+        opp = {"name": "Fund", "type": "grant", "url": "https://e/x",
+               "deadline_ts": 1_760_000_000, "recurring": "annual", "application_burden": 3}
+        _, html = render_issue({"name": "Ada", "email": "a@x.com"}, [opp], now=0)
+        assert not any(lbl in html for lbl in ("Tight timeline", "Plan ahead", "Ample runway"))
