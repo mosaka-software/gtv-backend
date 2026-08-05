@@ -1,4 +1,4 @@
-"""Sow Fund Radar — newsletter issue renderer.
+"""Greenlight - newsletter issue renderer.
 
 Pure, deterministic rendering of one filmmaker's issue from their approved
 opportunities. No I/O, no network — takes plain dicts, returns (subject, html) —
@@ -116,23 +116,23 @@ def render_issue(profile, opportunities, unsubscribe_url=None, now=0):
     first = escape(name.split()[0] if name else "there")
     n = len(opportunities)
     subject = (
-        f"{n} funding {'match' if n == 1 else 'matches'} for you — Sow Fund Radar"
-        if n else "Your Sow Fund Radar update"
+        f"{n} funding {'match that fits' if n == 1 else 'matches that fit'} your work"
+        if n else "A quick funding update"
     )
 
     cards = "".join(_opp_card(o, now) for o in opportunities)
     if not opportunities:
         cards = (
             '<p style="margin:0;font-size:15px;color:#8A8578;line-height:1.6;">'
-            "No new matches cleared review this cycle — we'd rather send you nothing than noise. "
+            "No new matches cleared review this cycle. We'd rather send you nothing than junk. "
             "More soon.</p>"
         )
 
     intro = (
         f"Here {'is' if n == 1 else 'are'} {n} funding "
-        f"{'opportunity' if n == 1 else 'opportunities'} matched to your work — "
-        "hand-reviewed, not just algorithm output."
-    ) if n else "A quick note from Sow Fund Radar."
+        f"{'opportunity' if n == 1 else 'opportunities'} matched to your work. "
+        "A real person on our team looked at each one before this went out."
+    ) if n else "A quick note from the Greenlight team."
 
     unsub = ""
     if unsubscribe_url:
@@ -149,8 +149,8 @@ def render_issue(profile, opportunities, unsubscribe_url=None, now=0):
     <tr><td align="center">
       <table width="100%" style="max-width:560px;">
         <tr><td style="padding:0 4px 20px;">
-          <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:#C4D8E8;font-weight:600;">Sow Fund Radar</p>
-          <h1 style="margin:0 0 10px;font-size:22px;font-weight:700;color:#F0ECE5;line-height:1.25;">Hi {first},</h1>
+          <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:#C4D8E8;font-weight:600;">Greenlight</p>
+          <h1 style="margin:0 0 10px;font-size:22px;font-weight:700;color:#F0ECE5;line-height:1.25;">hey {first},</h1>
           <p style="margin:0;font-size:15px;color:#8A8578;line-height:1.6;">{escape(intro)}</p>
         </td></tr>
         <tr><td>{cards}</td></tr>

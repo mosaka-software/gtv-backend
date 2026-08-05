@@ -49,11 +49,11 @@ def send_video_ready_email(to_email: str, video_title: str, series_slug: str | N
 
 
 def send_funding_confirmation_email(to_email: str, confirm_url: str):
-    """Double-opt-in confirmation for the Sow Fund Radar funding newsletter."""
+    """Double-opt-in confirmation for the Greenlight funding newsletter."""
     _client().Emails.send({
         "from": _FROM,
         "to": to_email,
-        "subject": "Confirm your Sow Fund Radar signup",
+        "subject": "confirm your email for Greenlight",
         "html": f"""
 <!DOCTYPE html>
 <html>
@@ -63,10 +63,10 @@ def send_funding_confirmation_email(to_email: str, confirm_url: str):
     <tr><td align="center">
       <table width="100%" style="max-width:520px;background:#111111;border:1px solid #1C1C1C;border-radius:16px;padding:40px 36px;">
         <tr><td>
-          <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:#C4D8E8;font-weight:600;">Sow Fund Radar</p>
-          <h1 style="margin:0 0 16px;font-size:24px;font-weight:700;color:#F0ECE5;line-height:1.25;">Confirm your signup</h1>
+          <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:#C4D8E8;font-weight:600;">Greenlight</p>
+          <h1 style="margin:0 0 16px;font-size:24px;font-weight:700;color:#F0ECE5;line-height:1.25;">confirm your email</h1>
           <p style="margin:0 0 28px;font-size:15px;color:#8A8578;line-height:1.6;">
-            One tap and we'll start sending you the funding you should actually apply for — matched to your work.
+            One tap and we start sending you funding matched to your work. The stuff you should actually apply for.
           </p>
           <a href="{confirm_url}"
              style="display:inline-block;padding:12px 28px;background:transparent;border:1px solid rgba(196,216,232,0.4);border-radius:999px;color:#C4D8E8;font-size:14px;font-weight:500;text-decoration:none;">
@@ -84,7 +84,7 @@ def send_funding_confirmation_email(to_email: str, confirm_url: str):
 
 
 def send_funding_issue_email(to_email: str, subject: str, html: str) -> str | None:
-    """Send one pre-rendered Sow Fund Radar issue. Returns the Resend message id
+    """Send one pre-rendered Greenlight issue. Returns the Resend message id
     (for the send log) or None if the provider didn't return one. Raises on transport
     failure so the caller can mark the draft failed and keep going."""
     resp = _client().Emails.send({
