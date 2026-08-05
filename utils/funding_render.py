@@ -8,6 +8,33 @@ Kept separate from utils/email.py (transport) on purpose: this is CONTENT.
 """
 from html import escape
 
+from utils.runway import RUNWAY_LABEL, runway_category
+
+# Badge colors per runway category (inline styles for email clients).
+_RUNWAY_STYLE = {
+    "tight": ("#3a2317", "#F0B27A"),      # amber-ish: move fast
+    "moderate": ("#1f2a33", "#C4D8E8"),   # cool neutral: plan ahead
+    "ample": ("#16281c", "#8FD19E"),      # green: plenty of time
+    "rolling": ("#26241f", "#B8B2A5"),    # muted: no deadline
+}
+
+
+def _runway_badge(opp, now):
+    if not now:
+        return ""                          # no clock passed → skip the time-based badge
+    cat = runway_category(
+        opp.get("deadline_ts"), opp.get("application_burden"), opp.get("recurring"), now
+    )
+    if not cat or cat == "expired":
+        return ""
+    bg, fg = _RUNWAY_STYLE.get(cat, ("#26241f", "#B8B2A5"))
+    label = escape(RUNWAY_LABEL.get(cat, cat))
+    return (
+        f'<span style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:999px;'
+        f'background:{bg};color:{fg};font-size:11px;font-weight:600;letter-spacing:0.02em;">'
+        f'{label}</span>'
+    )
+
 
 def _fmt_amount(amount_cents):
     """'{min,max}' cents -> a human range like '$5,000–$25,000'. Tolerant of missing halves."""
@@ -30,7 +57,7 @@ def _fmt_deadline(deadline_ts, recurring):
     return "Deadline " + d.strftime("%b ") + str(d.day) + d.strftime(", %Y")
 
 
-def _opp_card(opp):
+def _opp_card(opp, now):
     name = escape(str(opp.get("name") or "Untitled opportunity"))
     org = escape(str(opp.get("org") or ""))
     url = opp.get("url") or ""
@@ -39,6 +66,7 @@ def _opp_card(opp):
     amount = _fmt_amount(opp.get("amount_cents"))
     deadline = _fmt_deadline(opp.get("deadline_ts"), opp.get("recurring"))
     warm = opp.get("warm_path")
+    runway = _runway_badge(opp, now)
 
     meta_bits = [b for b in (otype.upper(), amount, deadline) if b]
     meta = "  ·  ".join(escape(str(b)) for b in meta_bits)
@@ -70,17 +98,19 @@ def _opp_card(opp):
           {org_line}
           {desc_line}
           {warm_line}
+          <div>{runway}</div>
           {cta}
         </td></tr>
       </table>"""
 
 
-def render_issue(profile, opportunities, unsubscribe_url=None):
+def render_issue(profile, opportunities, unsubscribe_url=None, now=0):
     """Return (subject, html) for one filmmaker's issue.
 
     profile: dict with at least name/email. opportunities: ordered list of opportunity dicts
     (already filtered to this filmmaker's approved picks, best first). unsubscribe_url: optional
-    tokenized link placed in the footer.
+    tokenized link placed in the footer. now: epoch seconds used for the runway badge (pass
+    int(time.time()); 0 renders no time-based badge for opportunities with a deadline).
     """
     name = str(profile.get("name") or "there").strip()
     first = escape(name.split()[0] if name else "there")
@@ -90,7 +120,7 @@ def render_issue(profile, opportunities, unsubscribe_url=None):
         if n else "Your Sow Fund Radar update"
     )
 
-    cards = "".join(_opp_card(o) for o in opportunities)
+    cards = "".join(_opp_card(o, now) for o in opportunities)
     if not opportunities:
         cards = (
             '<p style="margin:0;font-size:15px;color:#8A8578;line-height:1.6;">'
