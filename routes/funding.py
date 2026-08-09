@@ -95,23 +95,36 @@ def create_funding_profile(body: FundingProfileCreate):
     if not body.consent_demographics:
         fields["demographics"] = []
 
+    # The public form is upsert-by-email, so a filmmaker can re-submit to update their inputs
+    # for matching. Split new/unconfirmed from returning-confirmed:
+    #   - already confirmed  -> this is an UPDATE. Keep them confirmed, skip the double-opt-in.
+    #   - new / unconfirmed  -> send the confirmation as before.
+    # This new/returning split is the seam the upcoming tokenized "edit your preferences" flow
+    # builds on (it submits to this same endpoint). Re-subscribing an unsubscribed profile is
+    # intentionally deferred to that iteration; a re-submit here only updates inputs.
+    existing = db.funding_profiles.get_by_email(email)
+    already_confirmed = bool(existing and getattr(existing, "email_confirmed", False))
+    if already_confirmed:
+        fields["email_confirmed"] = True  # never let an inputs update reset confirmation
+
     try:
         row = db.funding_profiles.upsert_by_email(**fields)
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"error": str(e)}, status_code=500)
 
-    # Double-opt-in: send confirmation email. Best-effort — a mail failure must not
+    # Double-opt-in for new / unconfirmed emails only. Best-effort — a mail failure must not
     # fail the signup (the profile is saved with email_confirmed=false).
-    try:
-        token = _make_token(email)
-        # URL-encode the email so '+' aliases (Gmail) survive the query string —
-        # a raw '+' decodes to a space on the other end and breaks token verification.
-        confirm_url = f"{FRONTEND_URL}/funding/confirm?e={quote(email)}&t={token}"
-        send_funding_confirmation_email(email, confirm_url)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("funding confirmation email failed for %s: %s", email, exc)
+    if not already_confirmed:
+        try:
+            token = _make_token(email)
+            # URL-encode the email so '+' aliases (Gmail) survive the query string —
+            # a raw '+' decodes to a space on the other end and breaks token verification.
+            confirm_url = f"{FRONTEND_URL}/funding/confirm?e={quote(email)}&t={token}"
+            send_funding_confirmation_email(email, confirm_url)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("funding confirmation email failed for %s: %s", email, exc)
 
-    return {"id": row.id}
+    return {"id": row.id, "confirmed": already_confirmed}
 
 
 # ---------------------------------------------------------------------------
