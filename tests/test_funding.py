@@ -88,6 +88,44 @@ class TestListFundingProfiles:
         assert r.json()[0]["email"] == "a@x.com"
 
 
+class TestReturningVisitor:
+    """Re-submitting the form updates inputs. A confirmed filmmaker must not be forced to
+    re-confirm; new / unconfirmed emails still go through double-opt-in."""
+
+    def test_new_signup_sends_confirmation(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_profiles.get_by_email.return_value = None
+        mock_db.funding_profiles.upsert_by_email.return_value = ns(id=1)
+        with patch.object(F, 'send_funding_confirmation_email') as send_mock:
+            r = client.post('/funding/profiles', json=BASE)
+        assert r.status_code == 201 and r.json() == {"id": 1, "confirmed": False}
+        send_mock.assert_called_once()
+
+    def test_returning_confirmed_updates_without_reconfirming(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_profiles.get_by_email.return_value = ns(id=1, email_confirmed=True)
+        mock_db.funding_profiles.upsert_by_email.return_value = ns(id=1)
+        with patch.object(F, 'send_funding_confirmation_email') as send_mock:
+            r = client.post('/funding/profiles', json=dict(BASE, project_stage='post'))
+        assert r.status_code == 201 and r.json() == {"id": 1, "confirmed": True}
+        send_mock.assert_not_called()                       # no re-confirmation email
+        _, kwargs = mock_db.funding_profiles.upsert_by_email.call_args
+        assert kwargs['email_confirmed'] is True             # confirmation preserved on update
+        assert kwargs['project_stage'] == 'post'             # inputs actually updated
+
+    def test_returning_unconfirmed_still_sends_confirmation(self, client, mock_db, ns):
+        import routes.funding as F
+        from unittest.mock import patch
+        mock_db.funding_profiles.get_by_email.return_value = ns(id=1, email_confirmed=False)
+        mock_db.funding_profiles.upsert_by_email.return_value = ns(id=1)
+        with patch.object(F, 'send_funding_confirmation_email') as send_mock:
+            r = client.post('/funding/profiles', json=BASE)
+        assert r.status_code == 201 and r.json()['confirmed'] is False
+        send_mock.assert_called_once()
+
+
 class TestConfirmLinkEncoding:
     def test_plus_alias_email_link_is_url_encoded(self, client, mock_db, ns):
         """A '+' in the email must be percent-encoded in the confirmation link, or it
@@ -95,6 +133,7 @@ class TestConfirmLinkEncoding:
         import routes.funding as F
         from unittest.mock import patch
 
+        mock_db.funding_profiles.get_by_email.return_value = None  # fresh signup -> confirmation sent
         mock_db.funding_profiles.upsert_by_email.return_value = ns(id=42)
         captured = {}
 
